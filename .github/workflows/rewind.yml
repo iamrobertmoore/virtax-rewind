@@ -1,0 +1,42 @@
+# The checks of the rewind: the crates it changes are formatted, linted and
+# tested on every push. It keeps the rules at the top of release.yml. What
+# needs the host module loaded, or a machine booted, runs on a server of its
+# own and not here: worker/kernel/try/in-vm and worker/vmm/tests/rewind.rs.
+name: Rewind
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+env:
+  CRATES: -p virtax-host-module -p virtax-vmm -p virtax-storage -p virtax-worker -p virtax-control -p virtax-cli
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up the toolchain, as a release's build does
+        run: |
+          ./setup --release
+          echo "$HOME/.local/bin" >>"$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+      - name: Formatted
+        run: |
+          cargo fmt --check
+          zig fmt --check worker/kernel/zig
+      - name: Linted
+        run: cargo clippy $CRATES --all-targets
+      - name: Tested
+        run: cargo test $CRATES --lib --bins

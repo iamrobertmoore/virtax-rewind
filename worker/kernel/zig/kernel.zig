@@ -253,6 +253,11 @@ pub const hooks = struct {
     /// page that did not find it in memory, before it goes on. A module built
     /// without the hooks has an empty inline function here (c/hooks.h).
     pub const holdLooked = virtax_hold_looked;
+    extern fn virtax_hold_reverted() void;
+    /// For the module's tests only (hold_reverted): holds a revert once it
+    /// has gone through a group of pages, with no lock held. A module built
+    /// without the hooks has an empty inline function here (c/hooks.h).
+    pub const holdReverted = virtax_hold_reverted;
 };
 
 pub const away = struct {

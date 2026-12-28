@@ -146,6 +146,20 @@ pub enum OutgoingFailure {
     NotShared(NotShared),
 }
 
+/// The latest freeze came while the memory was put back: part of what it
+/// froze had been undone and part had not.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the memory was frozen while it was put back")]
+pub struct FrozenSince;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RevertFailure {
+    #[error(transparent)]
+    NoSuchLayer(NoSuchLayer),
+    #[error(transparent)]
+    FrozenSince(FrozenSince),
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Unencodable {
     #[error(transparent)]

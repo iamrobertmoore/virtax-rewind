@@ -2,7 +2,7 @@ pub const name_size = 64;
 pub const path_size = 4096;
 pub const most_layers = 64;
 /// The number of this ABI, as abi.h and src/abi.rs say it.
-pub const version: u32 = 2;
+pub const version: u32 = 3;
 
 pub const Name = [name_size]u8;
 pub const Path = [path_size]u8;
@@ -19,6 +19,7 @@ pub const Failure = enum(u32) {
     layer_incomplete = 8,
     not_together = 9,
     no_room = 10,
+    frozen_since = 11,
 };
 
 pub const Is = enum(u32) {
@@ -214,6 +215,19 @@ pub const Take = extern struct {
     mode: u32,
 };
 
+/// `revert_drop` gives the pages back; `revert_copy` copies the pages below
+/// over them and keeps them.
+pub const revert_drop: u32 = 0;
+pub const revert_copy: u32 = 1;
+
+pub const Revert = extern struct {
+    own: Name,
+    dropped: u64,
+    copied: u64,
+    failure: Failure,
+    mode: u32,
+};
+
 const kind = 'x';
 
 fn readWrite(comptime number: u8, comptime T: type) u32 {
@@ -245,6 +259,7 @@ pub const control = struct {
 
 pub const memory = struct {
     pub const take = readWrite(1, Take);
+    pub const revert = readWrite(4, Revert);
 };
 
 pub const storage = struct {
@@ -255,7 +270,7 @@ pub const storage = struct {
 };
 
 comptime {
-    for (.{ Import, Create, Export, Map, Freeze, Merge, Read, Write, Written, Receive, Holds, Remove, Forget, PutAway, Held, Open, Runs, Take }) |T| {
+    for (.{ Import, Create, Export, Map, Freeze, Merge, Read, Write, Written, Receive, Holds, Remove, Forget, PutAway, Held, Open, Runs, Take, Revert }) |T| {
         if (@sizeOf(T) >= 1 << 14) @compileError("an ioctl argument must stay under 16 KiB");
     }
 }

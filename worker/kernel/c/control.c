@@ -106,6 +106,20 @@ void virtax_hold_looked(void)
 	virtax_hold(&hold_looked);
 }
 
+/*
+ * For the module's tests: set to 1, the next revert of a memory waits there
+ * once it has gone through a group of pages, holding no lock, until it is
+ * set to 0 again; it reads 2 while held.
+ */
+static uint hold_reverted;
+module_param(hold_reverted, uint, 0600);
+MODULE_PARM_DESC(hold_reverted, "for tests: 1 holds the next revert once it has gone through a group of pages, reading 2 while held, until set to 0");
+
+void virtax_hold_reverted(void)
+{
+	virtax_hold(&hold_reverted);
+}
+
 #endif
 
 static long virtax_control_unlocked_ioctl(struct file *file, unsigned int command, unsigned long argument)

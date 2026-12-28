@@ -11,6 +11,7 @@ comptime {
     _ = @import("control.zig");
     _ = @import("fault.zig");
     _ = @import("release.zig");
+    _ = @import("revert.zig");
     _ = @import("storage.zig");
     _ = Memory;
 }

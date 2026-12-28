@@ -243,6 +243,13 @@ pub fn markReleased(region: *Region, index: u64) void {
     _ = @atomicRmw(u64, &region.writable[index / 64], .And, ~bit, .monotonic);
 }
 
+/// Marks a page of the own layer whose contents changed where it is mapped, so
+/// that `written` tells it. How it is mapped is as it was.
+pub fn markChanged(region: *Region, index: u64) void {
+    const bit = @as(u64, 1) << @intCast(index % 64);
+    _ = @atomicRmw(u64, &region.written[index / 64], .Or, bit, .monotonic);
+}
+
 pub fn markWritten(region: *Region, index: u64) void {
     const bit = @as(u64, 1) << @intCast(index % 64);
     _ = @atomicRmw(u64, &region.written[index / 64], .Or, bit, .monotonic);

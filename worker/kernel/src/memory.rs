@@ -6,8 +6,8 @@ use std::path::Path;
 use virtax_machine::Bytes;
 
 use crate::abi::{self, Plain};
-use crate::failures::{NoSuchMemory, unknown};
-use crate::names::MemoryName;
+use crate::failures::{FrozenSince, NoSuchLayer, NoSuchMemory, RevertFailure, unknown};
+use crate::names::{MemoryLayerName, MemoryName};
 use crate::{MEMORY, open_device};
 
 pub struct Memory {
@@ -84,6 +84,60 @@ impl Memory {
         unsafe { abi::release(self.file.as_raw_fd(), &mut argument) }?;
         Ok(argument.released)
     }
+
+    /// Puts the memory back to its latest freeze, by the pages written since
+    /// and not by its size. With `own`, only the region whose own layer has
+    /// that name, and nothing when none does. The caller has stopped whatever
+    /// writes the memory. A module of an ABI before [`crate::REVERTS`] does
+    /// not know the call (ENOTTY).
+    pub fn revert(
+        &self,
+        own: Option<&MemoryLayerName>,
+        revert: Revert,
+    ) -> io::Result<Result<Reverted, RevertFailure>> {
+        let mut argument = abi::Revert {
+            own: own.map_or([0; abi::NAME_SIZE], MemoryLayerName::encode),
+            dropped: 0,
+            copied: 0,
+            failure: abi::NONE,
+            mode: match revert {
+                Revert::Drop => abi::REVERT_DROP,
+                Revert::Copy => abi::REVERT_COPY,
+            },
+        };
+        // SAFETY: the argument is the struct this ioctl takes, and lives through the call.
+        unsafe { abi::revert(self.file.as_raw_fd(), &mut argument) }?;
+        Ok(match (argument.failure, own) {
+            (abi::NONE, _) => Ok(Reverted {
+                dropped: argument.dropped,
+                copied: argument.copied,
+            }),
+            (abi::NO_SUCH_LAYER, Some(own)) => Err(RevertFailure::NoSuchLayer(NoSuchLayer {
+                layer: own.clone(),
+            })),
+            (abi::FROZEN_SINCE, _) => Err(RevertFailure::FrozenSince(FrozenSince)),
+            (other, _) => return Err(unknown(other)),
+        })
+    }
+}
+
+/// How [`Memory::revert`] undoes a page written since the freeze.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Revert {
+    /// Gives the page back: the next access faults, and the next write copies
+    /// the page below again.
+    Drop,
+    /// Copies the page below over it and keeps it mapped, writable as it was:
+    /// it costs a copy now and a page of memory from then on, and no fault.
+    /// A page this cannot be done for at once is given back.
+    Copy,
+}
+
+/// How many pages [`Memory::revert`] gave back, and how many it copied over.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Reverted {
+    pub dropped: u64,
+    pub copied: u64,
 }
 
 /// What [`Memory::seal`] did.

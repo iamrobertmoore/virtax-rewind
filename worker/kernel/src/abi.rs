@@ -2,7 +2,7 @@ pub const NAME_SIZE: usize = 64;
 pub const PATH_SIZE: usize = 4096;
 pub const MOST_LAYERS: usize = 64;
 /// The number of this ABI, as abi.h and abi.zig say it.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 pub type Name = [u8; NAME_SIZE];
 pub type Path = [u8; PATH_SIZE];
@@ -18,6 +18,7 @@ pub const REGION_IN_USE: u32 = 7;
 pub const LAYER_INCOMPLETE: u32 = 8;
 pub const NOT_TOGETHER: u32 = 9;
 pub const NO_ROOM: u32 = 10;
+pub const FROZEN_SINCE: u32 = 11;
 
 pub const PROVIDED: u32 = 0;
 pub const SHARED: u32 = 1;
@@ -243,6 +244,19 @@ pub struct Take {
 /// Takes a memory open: write() may lay into it until the taker seals it.
 pub const TAKE_OPEN: u32 = 1;
 
+pub const REVERT_DROP: u32 = 0;
+pub const REVERT_COPY: u32 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Revert {
+    pub own: Name,
+    pub dropped: u64,
+    pub copied: u64,
+    pub failure: u32,
+    pub mode: u32,
+}
+
 nix::ioctl_readwrite!(import, b'x', 1, Import);
 nix::ioctl_readwrite!(create, b'x', 2, Create);
 nix::ioctl_readwrite!(export, b'x', 3, Export);
@@ -262,6 +276,7 @@ nix::ioctl_readwrite!(regions, b'x', 16, Regions);
 nix::ioctl_readwrite!(take, b'x', 1, Take);
 nix::ioctl_readwrite!(release, b'x', 2, Release);
 nix::ioctl_none!(seal, b'x', 3);
+nix::ioctl_readwrite!(revert, b'x', 4, Revert);
 nix::ioctl_readwrite!(outgoing, b'x', 1, Open);
 nix::ioctl_readwrite!(incoming, b'x', 2, Open);
 nix::ioctl_readwrite!(pages, b'x', 3, Runs);

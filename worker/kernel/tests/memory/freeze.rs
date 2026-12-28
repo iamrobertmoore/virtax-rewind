@@ -374,7 +374,7 @@ fn hold_state(name: &str) -> u32 {
         .expect("a number")
 }
 
-fn held_within(name: &str, within: Duration) -> bool {
+pub(crate) fn held_within(name: &str, within: Duration) -> bool {
     let until = Instant::now() + within;
     while hold_state(name) != 2 {
         if Instant::now() >= until {

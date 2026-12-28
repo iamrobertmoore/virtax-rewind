@@ -23,4 +23,5 @@ mod moving;
 mod reading;
 mod release;
 mod removal;
+mod revert;
 mod storage_device;

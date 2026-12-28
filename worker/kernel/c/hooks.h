@@ -56,6 +56,10 @@ static inline void virtax_hold_copied(void)
 static inline void virtax_hold_looked(void)
 {
 }
+
+static inline void virtax_hold_reverted(void)
+{
+}
 #endif
 
 #endif

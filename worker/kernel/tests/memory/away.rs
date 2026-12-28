@@ -2522,6 +2522,7 @@ pub(crate) fn test_hooks() {
     hook("hold_copied");
     hook("hold_freeze_faults");
     hook("hold_looked");
+    hook("hold_reverted");
 }
 
 pub(crate) fn fail_writebacks(count: u32) {
