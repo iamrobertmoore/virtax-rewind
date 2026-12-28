@@ -12,7 +12,7 @@ on:
 permissions: {}
 
 env:
-  CRATES: -p virtax-host-module -p virtax-vmm -p virtax-storage -p virtax-worker -p virtax-control -p virtax-cli
+  CRATES: -p virtax-host-module -p virtax-vmm -p virtax-storage -p virtax-worker -p virtax-control -p virtax-cli -p virtax-rewind-bench
 
 jobs:
   check:

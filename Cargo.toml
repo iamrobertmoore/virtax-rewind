@@ -24,6 +24,7 @@ members = [
     "machine",
     "plugins/try",
     "program",
+    "rewind/bench",
     "worker/bin",
     "worker/images",
     "worker/kernel",
