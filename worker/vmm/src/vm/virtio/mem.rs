@@ -301,6 +301,18 @@ impl Plugged {
         Ok(())
     }
 
+    /// Whether as much memory is asked of the machine now as when `saved`
+    /// was, or as a restore of it asks.
+    pub fn asked_for_as_in(&self, saved: &saved::Plugged) -> bool {
+        let blocks: u64 = saved
+            .blocks
+            .iter()
+            .map(|bits| u64::from(bits.count_ones()))
+            .sum();
+        let now = lock(&self.blocks).requested;
+        now == saved.requested || now == saved.requested.max(blocks * BLOCK)
+    }
+
     /// Whether the state restored was raised to what it has plugged, once.
     pub fn take_raised(&self) -> bool {
         self.raised.swap(false, std::sync::atomic::Ordering::AcqRel)
@@ -568,6 +580,36 @@ mod tests {
             blocks.answer(Request::State { at, blocks: 3 }),
             Response::State(State::Mixed)
         );
+    }
+
+    #[test]
+    fn a_resize_since_a_state_was_saved_is_seen_and_a_restore_of_it_is_none() {
+        let plugged = |blocks| Plugged {
+            blocks: Mutex::new(blocks),
+            changed: Condvar::new(),
+            told: tokio::sync::watch::channel(0).0,
+            raised: std::sync::atomic::AtomicBool::new(false),
+        };
+        let machine = plugged(blocks(4, 2 * BLOCK));
+        let saved = machine.save();
+        assert!(machine.asked_for_as_in(&saved));
+        machine.request(3 * BLOCK);
+        assert!(!machine.asked_for_as_in(&saved));
+        machine.request(BLOCK);
+        assert!(!machine.asked_for_as_in(&saved));
+
+        // Saved while its guest had yet to give a block back: a restore asks
+        // for what it still has.
+        let mut shrinking = blocks(4, 2 * BLOCK);
+        shrinking.answer(Request::Plug {
+            at: 4 << 30,
+            blocks: 2,
+        });
+        let machine = plugged(shrinking);
+        machine.request(BLOCK);
+        let saved = machine.save();
+        machine.restore(&saved).unwrap();
+        assert!(machine.asked_for_as_in(&saved));
     }
 
     #[test]

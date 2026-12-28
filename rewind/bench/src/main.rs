@@ -6,6 +6,7 @@
 //! its own, and after each it must have none of them.
 //! `rates` runs two loops for the same time, one after the other: a machine
 //! made from the point, used and removed, and the same machine rewound.
+//! `refusals` brings about each reason a machine is not put back.
 //! `hunt` gives a loaded Redis random commands, each case from the same
 //! memory, until one ends it.
 
@@ -13,6 +14,7 @@ mod bed;
 mod count;
 mod hunt;
 mod redis;
+mod refusals;
 
 use anyhow::{Context as _, Result, ensure};
 use clap::Parser;
@@ -59,6 +61,11 @@ enum Bench {
         #[arg(long)]
         out: Option<std::path::PathBuf>,
     },
+    /// Each reason a machine is not put back, brought about on purpose.
+    Refusals {
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
     /// Random commands to a loaded Redis, reset after each case, until one
     /// ends it.
     Hunt {
@@ -79,6 +86,10 @@ enum Bench {
 #[tokio::main]
 async fn main() -> Result<()> {
     let bench = Bench::parse();
+    if let Bench::Refusals { out } = bench {
+        // Each has a machine of its own.
+        return said(&refusals::refusals().await?, out);
+    }
     let bed = match bench {
         Bench::Hunt { .. } => Bed::make(hunt::IMAGE, hunt::RUNS, "true").await?,
         _ => {
@@ -87,6 +98,7 @@ async fn main() -> Result<()> {
         }
     };
     let (measured, out) = match bench {
+        Bench::Refusals { .. } => return Ok(()),
         Bench::Clean {
             rounds,
             writes,
@@ -113,7 +125,12 @@ async fn main() -> Result<()> {
     let gone = bed.remove().await;
     let measured = measured?;
     gone?;
-    let text = serde_json::to_string_pretty(&measured)?;
+    said(&measured, out)
+}
+
+/// Writes a result where it was asked for, and shows it.
+fn said(measured: &serde_json::Value, out: Option<std::path::PathBuf>) -> Result<()> {
+    let text = serde_json::to_string_pretty(measured)?;
     if let Some(out) = out {
         std::fs::write(&out, format!("{text}\n"))
             .with_context(|| format!("cannot write {}", out.display()))?;

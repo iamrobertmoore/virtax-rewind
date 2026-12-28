@@ -12067,7 +12067,14 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         if *kept == Kept::ForCallers
             && let Some(running) = self.running.as_mut()
         {
-            running.latest = Some(rewind::Latest::of(point, &taken, &held.regions, &frozen));
+            let checked = running.library_checked.load(Ordering::Acquire);
+            running.latest = Some(rewind::Latest::of(
+                point,
+                &taken,
+                &held.regions,
+                &frozen,
+                checked,
+            ));
         }
         self.save(&taken);
         self.keep(point, &taken, seen).await;

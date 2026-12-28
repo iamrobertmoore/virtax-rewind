@@ -2013,6 +2013,16 @@ impl Vm {
             "the machine is no longer built as it was then"
         );
         anyhow::ensure!(
+            self.memory.as_ref().is_none_or(|plugged| {
+                state
+                    .devices
+                    .iter()
+                    .filter_map(|device| device.plugged.as_ref())
+                    .any(|saved| plugged.asked_for_as_in(saved))
+            }),
+            "the machine's memory was resized since"
+        );
+        anyhow::ensure!(
             !self.presence.any_removing(),
             "a processor is being taken from the machine"
         );

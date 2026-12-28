@@ -3,8 +3,8 @@
 use anyhow::{Context as _, Result, bail};
 use tokio_stream::StreamExt as _;
 use virtax::{
-    Arrival, Bytes, Client, Disk, Ended, Exec, MachineHandle, MachineId, Net, NetworkId, PointId,
-    RemoveDisks, Size, Written,
+    Arrival, Bytes, Client, Disk, Ended, Exec, MachineHandle, MachineId, Net, NetworkId, Phase,
+    PointId, RemoveDisks, Size, Written,
 };
 
 pub const IMAGE: &str = "docker.io/library/busybox:1.37";
@@ -16,22 +16,43 @@ pub const COUNTS: &str = "i=0; while :; do i=$((i+1)); echo $i >/run/count.new; 
 pub struct Bed {
     pub client: Client,
     pub machine: MachineId,
-    network: NetworkId,
+    pub network: NetworkId,
+}
+
+/// Where the machine keeps what it writes under `/`.
+#[derive(Clone, Copy, Debug)]
+pub enum Root {
+    /// In its memory, so that a rewind undoes it.
+    InMemory,
+    /// On its boot disk, which no rewind puts back.
+    OnDisk,
+}
+
+impl Root {
+    fn said(self) -> &'static str {
+        match self {
+            Self::InMemory => "memory",
+            Self::OnDisk => "disk",
+        }
+    }
 }
 
 impl Bed {
     /// A machine of `image` that runs `line`, up once `up` ends well in it.
     pub async fn make(image: &str, line: &str, up: &str) -> Result<Self> {
+        Self::with(image, line, up, Root::InMemory, size()?).await
+    }
+
+    pub async fn with(image: &str, line: &str, up: &str, root: Root, size: Size) -> Result<Self> {
         let client = Client::from_env().await?;
         let network = client.networks().create().name("rewind-bench").await?;
         let disk = client.disks().from_image(image).wait().await?;
         let made = client
             .machines()
-            .create_oci(&disk.id, size()?)
+            .create_oci(&disk.id, size)
             .name("rewind-bench")
             .net(Net::new("main", &network.id))
-            // What the machine writes under / goes with its memory.
-            .env("VIRTAX_ROOT", "memory")
+            .env("VIRTAX_ROOT", root.said())
             .command(["sh", "-c", line])
             .wait()
             .await?;
@@ -76,7 +97,9 @@ fn size() -> Result<Size> {
 
 /// Removes a machine and its disk.
 pub async fn gone(machine: &MachineHandle) -> Result<()> {
-    machine.stop().force().wait().await?;
+    if machine.get().await?.phase != Phase::Stopped {
+        machine.stop().force().wait().await?;
+    }
     machine.remove().disks(RemoveDisks::All).await?;
     Ok(())
 }

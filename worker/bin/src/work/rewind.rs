@@ -31,6 +31,9 @@ pub(super) struct Latest {
     state: Saved,
     /// The own layer each region got at the point's freeze.
     own: Vec<(RegionName, MemoryLayerName)>,
+    /// Whether init's library was looked at by then: a rewind undoes one it
+    /// was given since, and nothing else about it.
+    library_checked: bool,
     storage: Option<Storage>,
     rewinds: u32,
 }
@@ -41,6 +44,7 @@ impl Latest {
         taken: &Taken,
         regions: &[HeldRegion],
         frozen: &[crate::memory::Made],
+        library_checked: bool,
     ) -> Self {
         Self {
             point: point.clone(),
@@ -50,6 +54,7 @@ impl Latest {
                 .zip(frozen)
                 .map(|(region, made)| (region.name.clone(), made.own.clone()))
                 .collect(),
+            library_checked,
             storage: None,
             rewinds: 0,
         }
@@ -122,7 +127,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             running.telling = None;
             running.ends = None;
             running.told_begin = std::sync::Arc::default();
-            running.library_checked = std::sync::Arc::default();
+            let checked = running.latest.as_ref();
+            let checked = checked.is_some_and(|latest| latest.library_checked);
+            running.library_checked = std::sync::Arc::new(checked.into());
             running.after.send_replace(Moment::Waiting {
                 moment: virtax_init_proto::init::Hook::AfterStartFromPoint,
                 since: Instant::now(),
