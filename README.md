@@ -1,303 +1,166 @@
-![Virtax](.github/assets/virtax-logo-light.png#gh-light-mode-only)
-![Virtax](.github/assets/virtax-logo-dark.png#gh-dark-mode-only)
+# Rewind
 
-<p align="center">
-  Virtax is a source-available, fully integrated, and performance focused virtualization platform, built to be built on.<br>
-  Fast microVMs, orchestration across nodes, storage and network management, all under a unified, easy to use API.
-</p>
+<!-- headline -->
+**7.2 ms** to put a running machine back, against 75 ms to make a new one from the same point. With the same work after every reset, that is **33 resets a second** against 3.1.
+<!-- /headline -->
 
-<p align="center">
-  <b>Free for individuals, homelabs, non-profits and companies under 25 people and $10M revenue.</b><br>
-  Build your product on it. Once it makes you significant money, you buy a license.
-</p>
+Rewind adds one verb to [virtax](https://github.com/boxd-sh/virtax): `vx machine rewind`. It takes a running machine back to its latest point, in place. The virtual machine monitor process, the name, the address and the network stay. Memory, processors and devices go back to what they were.
 
-<p align="center">
-  <a href="#install"><b>Install</b></a> ·
-  <a href="#an-example">Example</a> ·
-  <a href="https://docs.virtax.dev">Docs</a> ·
-  <a href="#more-examples">SDK examples</a> ·
-  <a href="#license">License</a> ·
-  <a href="https://discord.gg/ka46ermEUB">Discord</a>
-</p>
+It doesn't undo disks. If one was written since the point, the machine isn't touched and you get the reason. Boot with `VIRTAX_ROOT=memory` and everything under `/` lives in the machine's memory, so files are undone too, and are gone when the machine stops.
 
-<br>
+```text
+$ vx machine capture $agent --name ready
+$ vx machine exec $agent -- redis-cli flushall
+OK
+$ vx machine rewind $agent
+The machine mch_0d8efad0e5132403fe2d is back at the point pnt_a36d8bd71b9c66ef4392: 1300 pages undone, held still for 5.26 ms.
+$ vx machine exec $agent -- redis-cli dbsize
+200002
+```
 
-## Why
+I built it for anything that runs the same machine through many short lives: an agent that tries a step and takes it back, a test suite that wants the same database before every test, a fuzzer that needs a clean server thousands of times.
 
-Virtualization workloads are changing. It is no longer about running a few dozen virtual machines with no idea what runs inside them. It is about running the same kind of machine at huge scale: hundreds of thousands of CI jobs, AI sandboxes or game servers. You control what runs inside, and you want to own the compute layer too, usually for a multi-tenant product.
+## What it costs
 
-Modern microVM hypervisors such as [Firecracker](https://github.com/firecracker-microvm/firecracker) fit these workloads well. What they lack is the infrastructure around them that traditional virtualization platforms such as [ESXi](https://www.vmware.com/products/cloud-infrastructure/vsphere) provide: orchestration, integrated storage and networking, live migration and backups.
+Every reset below is followed by the same work, a command that writes 4 MiB. The two ways take turns of two seconds on the same server. "Four at a time" is four machines at once.
 
-That is why we built Virtax: a general-purpose virtualization platform for microVM workloads. It brings copy-on-write primitives for storage and memory, a clean network abstraction, and orchestration across bare-metal machines.
+<!-- rates -->
+| | Reset, median / p99 | Reset and work, median / p99 | Resets a second |
+|---|---|---|---|
+| Rewind, one at a time | 7.2 / 17 ms | 30 / 42 ms | 33 |
+| New machine from the point, one at a time | 75 / 99 ms | 206 / 227 ms | 3.1 |
+| New machine, one at a time, were its removal free | | | 4.9 |
+| Rewind, four at a time | 12 / 25 ms | 51 / 73 ms | 77 |
+| New machine from the point, four at a time | 163 / 282 ms | 388 / 509 ms | 6.5 |
+| New machine, four at a time, were its removal free | | | 10 |
+| New machine, one at a time, on virtax v0.1.25 as released | 72 / 89 ms | 208 / 232 ms | 3.0 |
+<!-- /rates -->
 
-## What is Virtax?
+The cost follows what the machine wrote. In a machine of 4 GiB, after it wrote 0 to 100,000 pages of a file in memory:
 
-Virtax is a virtualization platform, purpose-built for running thousands of machines at the same time, all started from a template: sandboxes, AI agents, CI jobs, or whatever you build on top. A template is a snapshot of a running machine, so every new machine starts already booted and set up. Compute, storage and network are one system behind one API. Virtax runs workloads in copy-on-write virtual machines, from microVMs that start straight from an OCI image to full virtual machines with [UEFI boot](https://github.com/cloud-hypervisor/edk2). It combines the speed and efficiency of microVMs with built-in orchestration: live migration, placement and detached storage.
-
-## Overview
-
-The main components of Virtax are a virtual machine monitor (VMM), written in Rust on the Linux Kernel Virtual Machine (KVM), and the platform around it: a control plane that places machines across your servers, storage for disks and memory on shared block storage, an S3 bucket or a Google zonal bucket, a network, and ingress. Virtax has a [zero-compromise](#zero-compromise) design. It does not trade performance for live migration, for placement on any server, or for storage that is detached from compute. Memory and disks are copy-on-write by default (memory through a kernel module of our own), and a machine's state lives in the shared storage, so no machine is tied to the server it runs on. This is what makes a clone of a running machine usable in a fraction of a second, lets a machine hibernate and wake on another server, and lets it move while it runs. Virtax is made to be built on. Everything is one API and four things you make with it: machines, disks, networks and points (snapshots of a running machine). The product, the tenant model and the billing on top are yours.
-
-Virtax is built by [Boxd](https://boxd.sh), from the technology that runs its sandboxes. Its source is public; see [License](#license).
-
-## Zero compromise
-
-Workloads now range from a few long-lived servers to thousands of short-lived machines that start in bursts and run in parallel. **Zero compromise means everything a modern workload needs, in one system**: the virtualization of a modern hypervisor and the orchestration of a full platform.
-
-- **Full virtualization platforms ([ESXi](https://www.vmware.com/products/cloud-infrastructure/vsphere), [Proxmox](https://www.proxmox.com/en/products/proxmox-virtual-environment/overview), [OpenStack](https://www.openstack.org/)).** ESXi became the standard because it is a whole platform: install it on a server and you get virtual machines through an API, with storage and network included. But these platforms were built for a company's long-lived servers. A new VM takes seconds, and a running VM cannot be forked with its memory onto another server.
-- **Modern hypervisors ([Firecracker](https://github.com/firecracker-microvm/firecracker), [Cloud Hypervisor](https://github.com/cloud-hypervisor/cloud-hypervisor)).** They made the VM itself fast: it starts in a fraction of a second and can be snapshotted with its memory. But each is one process that runs one VM on one host. Placement, shared storage, the network between hosts and everything else a cluster needs is yours to build.
-- **Virtax.** Both in one system: our own modern hypervisor, inside a full platform. Memory and disks are copy-on-write, a machine live-migrates and can be placed on any server, storage is detached from compute, and none of that is paid for in performance. It is optimized for overprovisioning.
-
-## Performance
-
-Measured on build `e446862e` in December 2026, on two workers with AMD EPYC processors, by the test suite in `worker/try/nightly`: a machine made from an OCI image runs its first command 0.69 s after the call, and one started from a point 0.09 s after. Hibernating takes 0.16 s and waking 0.09 s. A live move holds the machine still for 31 ms at the median and 55 ms at p99, over 390 moves under load. An fsync from inside a machine returns in 0.08 ms. [Performance](https://docs.virtax.dev/internals/performance) says how each figure is measured, on what, and what it means.
-
-## The four primitives
-
-Everything on Virtax is made from four components, we like to call the virtax primitives. Understand them and you understand the whole system.
-
-![The four primitives of Virtax: machine, disk, network and point](.github/assets/primitives-light.png#gh-light-mode-only)
-![The four primitives of Virtax: machine, disk, network and point](.github/assets/primitives-dark.png#gh-dark-mode-only)
-
-| Primitive | What it is | What you do with it |
+<!-- by-pages -->
+| Pages undone | Machine held still, median / slowest of 20 | Whole call, median / slowest of 20 |
 |---|---|---|
-| **Machine** | A KVM virtual machine on our own VMM in Rust. It starts from an OCI image like a container, or boots its own operating system through UEFI. Its disks live in shared storage, so it is not tied to the server it runs on. | create, start, stop, pause, resume, hibernate, wake, move, resize, plug and unplug devices, capture |
-| **Disk** | Block storage that exists on its own and outlives its machine. It is copy-on-write: a copy takes no time and no space until something writes to it. | create (empty, from an OCI image or from a URL), copy, grow, pin to every server, remove |
-| **Network** | A private network for a set of machines: they reach each other, and nothing on another network reaches them. eBPF programs on every server enforce it, with no bridges and no VLAN per network. | create, remove; a machine joins through a net, with its own address and egress rules |
-| **Point** | A machine at one instant: memory, processors, devices and disks. Taking one copies nothing, because memory is copy-on-write too, through our own kernel module. Machines started from it share its memory, so a clone is usable in 0.27 s. | capture from a machine; start new machines from it on any server; pin it to every server so they start without reading the pool |
+| 7,725 | 6.8 / 7.5 ms | 8.5 / 10 ms |
+| 7,733 | 6.9 / 7.7 ms | 8.7 / 15 ms |
+| 8,424 | 7.4 / 8.2 ms | 8.8 / 9.9 ms |
+| 12,511 | 11 / 12 ms | 12 / 13 ms |
+| 16,556 | 11 / 12 ms | 13 / 14 ms |
+| 57,244 | 15 / 17 ms | 17 / 19 ms |
+| 108,097 | 25 / 27 ms | 26 / 29 ms |
+<!-- /by-pages -->
 
-Together: capture a machine to snapshot it, start machines from the point to fork it, keep the point as a template, and start from an older point to roll back.
+The count is higher than what the test wrote, because the system in the machine writes too, and because pages copied back stay in the top layer and are copied again until a rewind gives them up.
 
-## Install
+The machine's size matters far less. With 1,000 pages written, in machines that hold data in three eighths of their memory:
 
-Install `vx`, the command line, on Linux or macOS:
+<!-- by-size -->
+| Machine's memory | Pages undone | Rewind, median / slowest of 20 | New machine until its first command, median |
+|---|---|---|---|
+| 1 GiB | 6,098 | 7.5 / 8.6 ms | 166 ms |
+| 2 GiB | 7,170 | 8.2 / 10.0 ms | 186 ms |
+| 4 GiB | 9,539 | 9.7 / 11 ms | 239 ms |
+| 8 GiB | 7,039 | 9.5 / 11 ms | 308 ms |
+| 12 GiB | 16,891 | 13 / 15 ms | 391 ms |
 
-```sh
-curl -fsSL https://storage.googleapis.com/virtax-releases/install-vx.sh | sh
-```
+The rewinds of `clean-01.json`, in a machine of 1 GiB, had run a first command 30 ms after the call began, at the median.
+<!-- /by-size -->
 
-To run Virtax on your own servers, `virtax-install` sets up the whole cluster over SSH from one file that describes it. [Install a cluster](https://docs.virtax.dev/setup/install) walks through it, from what the servers need to the first `vx node list`. A Terraform stack that makes the servers can write that file with the [`virtaxinstall` provider](https://docs.virtax.dev/setup/install/terraform).
+Measured on one Google Cloud `n2-standard-8` (8 vCPUs, 32 GB, nested virtualisation), so expect other figures on bare metal. [`environment.json`](rewind/results/environment.json) has the processor, the kernel, the commit and the hashes of what ran. These tables are written from [`rewind/results`](rewind/results) by `rewind-bench summary`, and a test fails if the two disagree.
 
-## The parts
+## How I know the machine is the one it was
 
-![How the parts of Virtax fit together: control nodes, workers with their machines, ingress, and the shared storage pool](.github/assets/parts-light.png#gh-light-mode-only)
-![How the parts of Virtax fit together: control nodes, workers with their machines, ingress, and the shared storage pool](.github/assets/parts-dark.png#gh-dark-mode-only)
-
-**Control nodes** hold the cluster's state and serve the API. They agree on every change before anything acts on it. With three of them the cluster keeps working while one is down, and with five while two are.
-
-**Workers** run the machines. Each worker has a virtual machine monitor per machine, a storage server that serves the machines' disks from the pool, and a network that gives every machine its addresses.
-
-**Ingress nodes** are where the outside reaches the cluster. They hold the public addresses, and they send what arrives to the right machine: public ports, SSH gateways, and hosts reached by a name in DNS, with certificates the cluster gets and renews.
-
-**The console** is a web page served beside every control node. You sign in with your organization's identity provider and see and change everything the API offers.
-
-**`vx`** is the command line. Every command maps to one operation of the API.
-
-**`virtax-install`** sets up a cluster on your servers over SSH from one file that describes it, and upgrades it one node at a time.
-
-**The SDKs** are a TypeScript library, the npm package `virtax`, a Rust crate, the crate `virtax` on crates.io, and a Python package, `virtax` on PyPI, for programs that make and manage machines.
-
-## An example
-
-Install `vx`, and sign in once. `vx login` shows a code, and you approve it in the console:
-
-```text
-$ curl -fsSL https://storage.googleapis.com/virtax-releases/install-vx.sh | sh
-$ vx login --api https://api.example.com
-```
-
-Make a network, and a disk from an image. The command answers at once, and the disk is ready when the image has been fetched and turned into a block device:
-
-```text
-$ vx network create --name web
-  ID: net_7c1e5a90b2d44f0e8a31
-Name: web
-
-$ vx disk from-image docker.io/library/busybox:1.37 --name web-boot
-   ID: dsk_0b9f37c2e15a4d6b9e70
- Name: web-boot
- Size: 0 B
-State: making
-
-$ vx disk wait dsk_0b9f37c2e15a4d6b9e70
-The disk dsk_0b9f37c2e15a4d6b9e70 is ready.
-```
-
-Start a machine from the disk, with two processors, 2 GiB of memory and a net on the network. The words after `--` are the command it runs, in place of the image's:
-
-```text
-$ vx machine create dsk_0b9f37c2e15a4d6b9e70 --name web-1 --cpus 2 --memory 2G \
-    --net eth0=net_7c1e5a90b2d44f0e8a31 -- httpd -f -p 8080
-        ID: mch_4e2d81f6a09c4b37d512
-      Name: web-1
-      Kind: oci
-     Phase: stopped → running
-    Worker: worker-2
-Processors: 2 of at most 2
-    Memory: 2 GiB of at most 2 GiB
-   Devices: boot  block  dsk_0b9f37c2e15a4d6b9e70
-            eth0  net  net_7c1e5a90b2d44f0e8a31  10.64.0.2  out: everything
-   Command: httpd -f -p 8080
- Variables: PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-```
-
-The answer comes as soon as the cluster has placed the machine. A moment later its worker has booted it and the command runs, and `vx machine get` shows `Phase: running`. Init gives the machine its name as its host name:
-
-```text
-$ vx machine exec mch_4e2d81f6a09c4b37d512 -- hostname
-web-1
-```
-
-Take a point of it while it runs. The machine is held still for an instant and runs on. The point is ready once its memory and disks are in the pool:
-
-```text
-$ vx machine capture mch_4e2d81f6a09c4b37d512 --name web-1-ready
-        ID: pnt_a83c0e6d27f14b59c6e2
-      Name: web-1-ready
-   Machine: mch_4e2d81f6a09c4b37d512
-     Ready: no
-      Kind: oci
-Processors: 2
-    Memory: 2 GiB
-     Disks: boot  dsk_5d10fa7c93e24c08b1a6
-
-$ vx point wait pnt_a83c0e6d27f14b59c6e2
-The point pnt_a83c0e6d27f14b59c6e2 is ready.
-```
-
-A machine started from the point needs a boot disk of its own, a copy of the point's. It carries on where `web-1` was, with `httpd` already running, on whichever worker has room:
-
-```text
-$ vx disk copy dsk_5d10fa7c93e24c08b1a6 --name web-2-boot
-       ID: dsk_e7b2c4198a3f4d60b5c9
-     Name: web-2-boot
-     Size: 10 GiB
-    State: ready
-    Image: docker.io/library/busybox:1.37
-  Command: sh
-Variables: PATH
-
-$ vx machine create dsk_e7b2c4198a3f4d60b5c9 --point pnt_a83c0e6d27f14b59c6e2 --name web-2 \
-    --net eth0=net_7c1e5a90b2d44f0e8a31
-```
-
-`web-2` gets an address of its own on the network. [Points](https://docs.virtax.dev/concepts/points) says what else a machine from a point keeps and what changes.
-
-## More examples
-
-The SDKs come with short programs for the things people build most:
-
-- [Fork a running machine](sdk/typescript/examples/fork.ts) ([Rust](sdk/rust/examples/fork.rs))
-- [A template for every new machine](sdk/typescript/examples/template.ts)
-- [Roll back to an earlier point](sdk/typescript/examples/rollback.ts)
-- [Hibernate and wake](sdk/typescript/examples/hibernate.ts) ([Rust](sdk/rust/examples/hibernate.rs))
-- [Resize, plug in a disk, move to another worker](sdk/typescript/examples/operate.ts) ([Rust](sdk/rust/examples/operate.rs))
-- [Reach a machine from the outside](sdk/typescript/examples/ingress.ts) ([Rust](sdk/rust/examples/ingress.rs))
-- [A fresh machine with a network and a data disk](sdk/typescript/examples/fresh-machine.ts) ([Rust](sdk/rust/examples/fresh_machine.rs))
-
-## The programs
-
-| Program | Where it runs | Directory |
+<!-- checks -->
+| Check | Result | File |
 |---|---|---|
-| `virtax-control` | every control node | `control/` |
-| `virtax-console` | beside every control node | `console/` |
-| `virtax-worker` | every worker, with `virtax-storage` and one `virtax-vmm` per machine | `worker/` |
-| `virtax-ingress` | every ingress node | `ingress/` |
-| `virtax-init` | inside every oci machine, on virtax's own kernel | `guest/` |
-| `vx` | your computer | `cli/` |
-| `virtax-install` | your computer | `installer/` |
-| `virtax` on npm | your programs | `sdk/typescript/` |
-| `virtax` on crates.io | your Rust programs | `sdk/rust/` |
-| `virtax` on PyPI | your Python programs | `sdk/python/` |
+| Rewinds checked from inside the machine | 10,000 of 10,000 clean | `clean-01.json` to `clean-10.json` |
+| 60 minutes with network load, captures and forks beside it | 56,409 of 56,409 clean, the module holds what it held before; the call took 7.0 ms at the median, 32 ms at p99, 427 ms at most | `soak.json` |
+| Reasons to refuse, each brought about on purpose | 8 of 8 refused | `refusals.json` |
+<!-- /checks -->
 
-Every node runs Linux on x86-64 or arm64, and one cluster can have workers of both: a Debian-based distribution such as Ubuntu 24.04 or later or Debian 13, Fedora 43 or later, or RHEL 10 and its rebuilds on a newer kernel than their own 6.12. Workers need KVM and a kernel of 6.17 or later, which DKMS builds virtax's host module for. Every node, and the computer `vx` and `virtax-install` run on, needs the GNU C library 2.34 or later (Ubuntu 22.04, Debian 12 and later); `up` refuses a node with an older one. On 2.34 to 2.38, `virtax-worker`, `virtax-ingress` and `vx` print "weak version \`GLIBC_2.39' not found" when they start: it is harmless, and names a function they use only where the library has it. [Install a cluster](https://docs.virtax.dev/setup/install) says how to set up a cluster from a release. To build everything from this repository on Ubuntu 24.04, run `./setup` once to install what the build needs, then `./check`, which builds every program and runs its tests.
+Each checked rewind first writes files, memory and a process into the machine, and makes sure the check sees them. After the rewind none of them may be there, the boot id must be the same, and a process that counts in its own memory must go on from its count at the point.
 
-## Documentation
+Below that, [`worker/vmm/tests/rewind.rs`](worker/vmm/tests/rewind.rs) holds the machine still after a rewind and compares every byte of memory, every register and every device queue with the point. It leaves out, by name, what moves by itself (the time stamp counter, the clocks, one running timer count) and two fields that KVM works out again. To see that the check can fail, a second test leaves one thing undone on purpose, a page, a register or a place in a queue, and must find it each time.
 
-The documentation at [docs.virtax.dev](https://docs.virtax.dev) explains each part in more detail:
+One fault can't be seen that way. Copying pages back over a guest's page tables leaves the processor with translations it learnt after the point, so memory and registers compare equal and the guest still reads the wrong page. A small program in the guest that maps the same addresses anew all the time found it in 219 of 1,000 rewinds. With the fix (`forget_translations` in [`state.rs`](worker/vmm/src/vm/arch/x86_64/state.rs)) it finds none in 1,000.
 
-- [Overview](https://docs.virtax.dev)
-- [Machines](https://docs.virtax.dev/concepts/machines)
-- [Disks](https://docs.virtax.dev/concepts/disks)
-- [Networks](https://docs.virtax.dev/concepts/networks)
-- [Points, hibernation and moving](https://docs.virtax.dev/concepts/points)
-- [Reaching machines from the outside](https://docs.virtax.dev/concepts/reaching-machines)
-- [Running a cluster](https://docs.virtax.dev/setup/workers)
-- [vx](https://docs.virtax.dev/reference/vx), the [TypeScript SDK](https://docs.virtax.dev/reference/typescript-sdk) and the [Python SDK](https://docs.virtax.dev/reference/python-sdk)
-- [Install a cluster](https://docs.virtax.dev/setup/install)
-- [Monitoring](https://docs.virtax.dev/setup/monitoring)
-- [How it works inside](https://docs.virtax.dev/internals/cluster-state)
+## How it works
 
-## What we are working on next
+virtax already keeps a machine's memory as a chain of copy-on-write layers in its own kernel module. A point freezes the top layer and puts an empty one over it. So the pages a machine wrote since its latest point are exactly the pages in its top layer, and nothing has to track them.
 
-**Making Virtax easier to self-host**
+1. **The worker holds the machine** ([`work/rewind.rs`](worker/bin/src/work/rewind.rs)). It checks that this is the latest point, that nothing was plugged or resized, and that no other operation is under way. Then it pauses the machine with its disks quiet and asks the storage server if any disk was written.
+2. **The kernel module undoes the top layer** ([`revert.zig`](worker/kernel/zig/revert.zig)). It walks the pages in that layer and copies each one back from the layer below, leaving it mapped, so the next write to it doesn't fault. Every 256th rewind gives the pages back instead, so a machine that once wrote a lot doesn't keep that memory.
+3. **The monitor puts back the rest** (`Vm::rewind` in [`vm/mod.rs`](worker/vmm/src/vm/mod.rs)): interrupt chips, clocks, devices with their places in their queues, then processors.
+4. **The machine runs on.** If a step fails once memory has changed, the machine never runs again as it is. It's stopped, and the caller is told.
 
-- Installer support for cloud providers, starting with GCP and AWS
-- More storage integrations: our own simple distributed block storage with RDMA support (source coming soon)
-- IPv6 for machines
-- More host distributions: Secure Boot, and kernels built with clang
+Going back to dirty pages only is a known idea from hypervisors built for fuzzing. What's new here is doing it inside virtax's layers, on a machine that keeps its network, its place in the cluster and its API, and can still be captured, forked and moved.
 
-**Making Virtax easier to extend**
+## What happens to connections
 
-- Simpler configuration for custom Linux kernels and inits on OCI machines
-- More examples of how the SDK and the host and guest services work
-- More integration points: eBPF programs, plugins for placement, custom API endpoints, metering, and many other places
-- Virtax Apps: install them in a cluster and let your team use higher abstractions on top of the same compute layer, such as managed databases, managed Kubernetes and AI sandboxes
+A TCP connection that was open at the point and quiet since goes on as if nothing happened. One that carried data since then hangs, because the two ends no longer agree on what was sent, so the client has to connect again. New connections are answered straight away.
 
-**Making Virtax safer**
+A command started with `vx machine exec` after the point is undone too, and `vx` says that the machine doesn't answer. Start it again.
 
-- Hardening: a sandbox around each machine's VMM and an identity for every node
-- RBAC and identity management
+## Finding a crash with it
 
-**Making Virtax run on more hardware**
+`rewind-bench hunt` loads Redis with 200,000 keys, takes a point, and sends it random commands, each case from the same loaded memory. On Redis 7.0.9 it finds a crash that is already known and fixed ([CVE-2023-28425](https://nvd.nist.gov/vuln/detail/CVE-2023-28425)); I chose that version to have something to find. It then cuts 24 commands down to one by playing them again, each time from the same memory.
 
-- GPU virtualization with live migration support
+## Try it
 
-**Making Virtax faster**
+You need a server with x86-64, KVM, Linux 7.0 and its headers, Docker or Podman, and virtax v0.1.25 [installed on that one host](https://docs.virtax.dev/setup/install). The script stops the machines that run there, and `rewind/install --undo` puts the released files back.
 
-- Performance work is always ongoing: faster wakes and moves, and larger clusters
+```bash
+git clone https://github.com/iamrobertmoore/virtax-rewind && cd virtax-rewind
+rewind/install
+export PATH="$PWD/target/release:$PATH"
+```
 
-**Making Virtax available to everyone**
+A Redis to break and take back, once `vx login` has signed you in:
 
-- Windows support for the `vx` CLI
+```bash
+disk=$(vx disk from-image docker.io/library/redis:7.0.9 --name redis --json | jq -r .id)
+vx disk wait $disk
+agent=$(vx machine create $disk --name agent --env VIRTAX_ROOT=memory --json | jq -r .id)
+vx machine wait $agent running
+vx machine exec $agent -- redis-cli set answer 42
+vx machine capture $agent --name ready
+vx machine exec $agent -- sh -c 'redis-cli flushall; rm -r /usr/local/bin/*'
+vx machine rewind $agent
+vx machine exec $agent -- redis-cli get answer
+```
 
-## Community
+The measurements, with `VIRTAX_API` and `VIRTAX_API_KEY` set. Each writes one file of [`rewind/results`](rewind/results):
 
-Questions, ideas, or something you built on Virtax: join us in #virtax on the [boxd Discord](https://discord.gg/ka46ermEUB). Bugs and feature requests go to [GitHub issues](https://github.com/boxd-sh/virtax/issues).
+```bash
+rewind-bench rates --seconds 60 --out rates-1-at-once.json
+rewind-bench curve --out curve.json
+rewind-bench clean --rounds 1000 --out clean-01.json
+rewind-bench refusals --out refusals.json
+rewind-bench hunt --seed 184 --reset rewind
+```
 
-## License
+## Limits
 
-**Build on Virtax.** Use it for anything: at home, for research, at a non-profit, or as the base of your own product. It is free until you make significant money with it, meaning your company has 25 or more people or $10M or more in revenue. Then you buy a commercial license, and that pays for the work on Virtax.
+- The latest point only, and only while the machine runs on the worker that took it.
+- A disk that's mounted with ext4 may be written by the file system itself for a few seconds after a mount or a write. A point taken then is refused; the next one works.
+- A machine that got a disk, a net, processors or memory since the point is refused.
+- `VIRTAX_ROOT=memory` holds at most half of the machine's memory in files.
+- x86-64 only. On Arm the call answers that it can't.
+- The name `rewind` is my proposal; the choice is virtax's.
+- It's a patch set on virtax v0.1.25 (`b04059eb6`), tested on Linux 7.0.
 
-**Your code is yours.** What you build against the SDKs, CLI and API is yours, under any license you choose. The SDKs, CLI and API themselves are open source (Apache-2.0).
+## What is mine and what is virtax's
 
-### Can I...
+virtax is by Azin Tech Operating Company B.V. and its README is [there](https://github.com/boxd-sh/virtax/blob/v0.1.25/README.md). Everything after the tag `v0.1.25` is what I wrote during the hackathon: [the whole difference](https://github.com/iamrobertmoore/virtax-rewind/compare/v0.1.25...main).
 
-<table>
-  <tr><td>run it at home, in a homelab or for research?</td><td>Yes</td></tr>
-  <tr><td>run it at a non-profit, school or government institution?</td><td>Yes</td></tr>
-  <tr><td>run it in production at a company under 25 people and $10M revenue?</td><td>Yes</td></tr>
-  <tr><td>build and sell my own product on top of it?</td><td>Yes. Your code is yours.</td></tr>
-  <tr><td>try it out at a larger company?</td><td>Yes, for 30 days, not in production</td></tr>
-  <tr><td>run it at a larger company, also for internal use?</td><td>With a <a href="https://virtax.dev/register">commercial license</a></td></tr>
-  <tr><td>fork it and change it?</td><td>Yes. The fork keeps this license.</td></tr>
-</table>
+| Part | Where | Licence |
+|---|---|---|
+| Undoing a layer | `worker/kernel` | GPL-2.0-only |
+| Putting a machine back, the root in memory | `worker/vmm`, `guest` | PolyForm Noncommercial, as virtax has it |
+| The order, its checks and refusals | `worker/bin`, `worker/storage`, `control` | the same |
+| `vx machine rewind` and the SDKs in Rust, TypeScript and Python | `cli`, `sdk` | Apache-2.0 |
+| The harness and its results | `rewind` | MIT |
 
-People and revenue count for your whole group of companies together, and people include employees and contractors.
+Every file keeps the licence and the notice it had.
 
-### Our commitments
-
-- Your cluster runs without a license key, and never stops for lack of one.
-- Once a release is out, its license stays, as long as you keep to its terms. A license change only applies to later releases.
-- License changes are announced at least 6 months in advance.
-- If your company grows past 25 people or $10M revenue, you have 6 months to get a commercial license.
-- If Boxd publishes no new release, or sells no commercial license, for 9 months in a row, the core of the last release also becomes Apache-2.0. The kernel modules and eBPF programs stay GPL-2.0-only.
-
-### The licenses in detail
-
-- **SDKs, CLI and APIs:** [Apache-2.0](LICENSES/Apache-2.0.txt), open source.
-- **Virtax core:** source-available under the [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0), with the [Virtax Small Company Exception](LICENSES/LicenseRef-Virtax-Small-Company-Exception.md).
-- **Kernel modules and eBPF programs:** [GPL-2.0-only](LICENSES/GPL-2.0-only.txt).
-
-This is a summary. The license texts in [LICENSES](LICENSES/) are what apply, and [LICENSE](LICENSE) says which part of the repository is under which.
-
+Required Notice: Copyright (c) 2026 Azin Tech Operating Company B.V.

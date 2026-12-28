@@ -312,6 +312,98 @@ fn a_revert_of_pages_put_away_gives_their_slots_back_and_reads_as_the_freeze() {
     }
 }
 
+/// A page laid as zeros is the one page of zeros every layer shares. In the
+/// own layer it is given up and never copied over, which would write what
+/// every other layer reads; in the layer below it is what a page goes back to.
+#[test]
+#[ignore = "needs root and the host module loaded"]
+fn a_revert_never_writes_the_page_of_zeros_that_layers_share() {
+    const SIZE: u64 = 256;
+    let run = std::process::id();
+    let control = crate::common::open().expect("the host module is loaded");
+    for revert in BOTH {
+        let (base, mapping) = mapped(&control, SIZE, &[], &format!("revert-zeros-below-{run}"));
+        for index in 0..SIZE {
+            mapping.write(index, 0x11);
+        }
+        let base = freeze(&control, &base);
+        let below = frozen_layer(&base);
+        removed(&control, vec![(base, mapping)]);
+
+        let region = control
+            .create(Bytes(SIZE * PAGE), std::slice::from_ref(&below), &own())
+            .expect("the module answers create")
+            .expect("the region is made");
+        let name = memory(&format!("revert-zeros-{run}"));
+        control
+            .map(&region.name, &name, Bytes(0))
+            .expect("the module answers map")
+            .expect("the region is mapped");
+        // Every other page is zeros in the own layer.
+        for index in (0..SIZE).step_by(2) {
+            let page = virtax_host_module::Pages {
+                from: Bytes(index * PAGE),
+                size: Bytes(PAGE),
+            };
+            control
+                .write_zeros(&region.name, page)
+                .expect("the module answers write")
+                .expect("the zeros are laid");
+        }
+        let taken = Memory::take(&name).expect("the module answers take");
+        let mapping = Mapping::of(taken.expect("the memory is there"));
+        let is = |even: u8| {
+            (0..SIZE).all(|index| {
+                mapping.page(index)[100] == if index.is_multiple_of(2) { even } else { 0x11 }
+            })
+        };
+        assert!(is(0), "the zeros are over the layer below");
+
+        // Under the freeze: what is written goes back to the zeros.
+        let region = freeze(&control, &region);
+        let zeros = frozen_layer(&region);
+        for index in 0..SIZE {
+            mapping.write(index, 0x22);
+        }
+        let told = reverted(&mapping, revert);
+        assert_eq!(told.dropped + told.copied, SIZE);
+        assert!(is(0), "{revert:?} goes back to the zeros laid");
+        removed(&control, vec![(region, mapping)]);
+        forgotten(&control, [&zeros]);
+
+        // In the own layer: they are given up, and stay zeros for others.
+        let region = control
+            .create(Bytes(SIZE * PAGE), std::slice::from_ref(&below), &own())
+            .expect("the module answers create")
+            .expect("the region is made");
+        control
+            .map(&region.name, &name, Bytes(0))
+            .expect("the module answers map")
+            .expect("the region is mapped");
+        let all = virtax_host_module::Pages {
+            from: Bytes(0),
+            size: Bytes(SIZE * PAGE),
+        };
+        control
+            .write_zeros(&region.name, all)
+            .expect("the module answers write")
+            .expect("the zeros are laid");
+        let taken = Memory::take(&name).expect("the module answers take");
+        let mapping = Mapping::of(taken.expect("the memory is there"));
+        assert!((0..SIZE).all(|index| mapping.page(index)[100] == 0));
+        let told = reverted(&mapping, revert);
+        assert_eq!((told.dropped, told.copied), (SIZE, 0));
+        assert!((0..SIZE).all(|index| mapping.page(index)[100] == 0x11));
+        let (other, fresh) = mapped(&control, 1, &[], &format!("revert-zeros-other-{run}"));
+        assert!(
+            fresh.page(0).iter().all(|byte| *byte == 0),
+            "the page of zeros is still zeros"
+        );
+        removed(&control, vec![(region, mapping), (other, fresh)]);
+        forgotten(&control, [&below]);
+    }
+}
+
 /// Faults, reverts, written() rounds and evictions at once on one memory,
 /// with every page read being one some moment had; at rest, one more revert
 /// leaves the freeze.
@@ -390,40 +482,42 @@ fn a_revert_a_freeze_comes_into_says_so_and_leaves_the_new_layer_alone() {
     const SIZE: u64 = 512;
     let run = std::process::id();
     let control = crate::common::open().expect("the host module is loaded");
-    let (region, mapping) = mapped(&control, SIZE, &[], &format!("revert-overtaken-{run}"));
-    for index in 0..SIZE {
-        mapping.write(index, 0x11);
-    }
-    let region = freeze(&control, &region);
-    let first = frozen_layer(&region);
-    for index in 0..SIZE {
-        mapping.write(index, 0x22);
-    }
-    let hook = crate::away::hook("hold_reverted");
-    std::fs::write(&hook, "1\n").expect("the module holds the next revert");
-    let (answer, held, region) = std::thread::scope(|scope| {
-        let reverting = scope.spawn(|| mapping.memory.revert(None, Revert::Drop));
-        let held = held_within("hold_reverted", Duration::from_secs(10));
+    for revert in BOTH {
+        let (region, mapping) = mapped(&control, SIZE, &[], &format!("revert-overtaken-{run}"));
+        for index in 0..SIZE {
+            mapping.write(index, 0x11);
+        }
         let region = freeze(&control, &region);
-        mapping.write(SIZE - 1, 0x33);
-        std::fs::write(&hook, "0\n").expect("the module lets its hook go");
-        (reverting.join().expect("the revert ends"), held, region)
-    });
-    assert!(held, "the revert was held after its first group");
-    assert_eq!(
-        answer.expect("the module answers"),
-        Err(RevertFailure::FrozenSince(FrozenSince))
-    );
-    assert_eq!(mapping.page(0)[100], 0x11, "the first group was undone");
-    assert_eq!(mapping.page(SIZE - 2)[100], 0x22, "the rest was not");
-    assert_eq!(
-        mapping.page(SIZE - 1)[100],
-        0x33,
-        "what was written since the new freeze stays"
-    );
-    let second = frozen_layer(&region);
-    removed(&control, vec![(region, mapping)]);
-    forgotten(&control, [&first, &second]);
+        let first = frozen_layer(&region);
+        for index in 0..SIZE {
+            mapping.write(index, 0x22);
+        }
+        let hook = crate::away::hook("hold_reverted");
+        std::fs::write(&hook, "1\n").expect("the module holds the next revert");
+        let (answer, held, region) = std::thread::scope(|scope| {
+            let reverting = scope.spawn(|| mapping.memory.revert(None, revert));
+            let held = held_within("hold_reverted", Duration::from_secs(10));
+            let region = freeze(&control, &region);
+            mapping.write(SIZE - 1, 0x33);
+            std::fs::write(&hook, "0\n").expect("the module lets its hook go");
+            (reverting.join().expect("the revert ends"), held, region)
+        });
+        assert!(held, "the revert was held after its first group");
+        assert_eq!(
+            answer.expect("the module answers"),
+            Err(RevertFailure::FrozenSince(FrozenSince))
+        );
+        assert_eq!(mapping.page(0)[100], 0x11, "the first group was undone");
+        assert_eq!(mapping.page(SIZE - 2)[100], 0x22, "the rest was not");
+        assert_eq!(
+            mapping.page(SIZE - 1)[100],
+            0x33,
+            "what was written since the new freeze stays"
+        );
+        let second = frozen_layer(&region);
+        removed(&control, vec![(region, mapping)]);
+        forgotten(&control, [&first, &second]);
+    }
 }
 
 fn median(mut took: Vec<Duration>) -> Duration {

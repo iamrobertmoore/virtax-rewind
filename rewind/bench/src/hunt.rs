@@ -29,7 +29,7 @@ const LOADS: &str = "until redis-cli ping >/dev/null 2>&1; do sleep 0.05; done; 
 const COMMANDS: usize = 24;
 
 #[derive(Debug, PartialEq)]
-enum Ended {
+pub enum Ended {
     /// Every command was answered.
     Answered,
     /// The server went away with some of them unanswered. Which of them ended
@@ -38,7 +38,7 @@ enum Ended {
     Gone,
 }
 
-async fn play(machine: &MachineHandle, case: &[Command]) -> Result<Ended> {
+pub async fn play(machine: &MachineHandle, case: &[Command]) -> Result<Ended> {
     let sent: Vec<u8> = case
         .iter()
         .flat_map(|command| redis::written(command))
@@ -71,16 +71,34 @@ async fn play(machine: &MachineHandle, case: &[Command]) -> Result<Ended> {
     Ok(Ended::Answered)
 }
 
+/// Fills the server, once it answers: how many keys it has then.
+pub async fn loaded(machine: &MachineHandle, keys: usize) -> Result<String> {
+    let has = ran(machine, &LOADS.replace("KEYS", &keys.to_string())).await?;
+    Ok(has.trim().to_owned())
+}
+
+/// What the server wrote as it ended.
+pub async fn wrote(machine: &MachineHandle) -> Result<Vec<String>> {
+    let log = ran(
+        machine,
+        "sleep 0.3; grep -E 'ASSERTION|crashed by signal|==>|BUG REPORT START' /run/redis.log | head -4",
+    )
+    .await?;
+    Ok(log.lines().map(str::to_owned).collect())
+}
+
 pub struct Asked {
     pub reset: Reset,
     pub span: Duration,
     pub seed: u64,
     pub keys: usize,
+    pub image: String,
+    pub wide: bool,
 }
 
 pub async fn hunt(bed: &Bed, asked: &Asked) -> Result<serde_json::Value> {
     let machine = bed.client.machine(&bed.machine);
-    let loaded = ran(&machine, &LOADS.replace("KEYS", &asked.keys.to_string())).await?;
+    let loaded = loaded(&machine, asked.keys).await?;
     let point = machine.capture().name("rewind-hunt").wait().await?;
     let mut hunted = Hunted {
         bed,
@@ -93,7 +111,7 @@ pub async fn hunt(bed: &Bed, asked: &Asked) -> Result<serde_json::Value> {
     let mut found = None;
     while from.elapsed() < asked.span && found.is_none() {
         let seed = asked.seed + cases;
-        let case = redis::case(seed, COMMANDS);
+        let case = redis::case(seed, COMMANDS, asked.wide);
         cases += 1;
         if hunted.played(&case).await? == Ended::Gone {
             found = Some((seed, case, from.elapsed(), cases));
@@ -126,8 +144,10 @@ pub async fn hunt(bed: &Bed, asked: &Asked) -> Result<serde_json::Value> {
     };
     bed.client.point(&point.id).remove().await?;
     Ok(serde_json::json!({
-        "image": IMAGE,
-        "keys": loaded.trim(),
+        "image": asked.image,
+        "wide": asked.wide,
+        "seeds_from": asked.seed,
+        "keys": loaded,
         "reset": asked.reset.said(),
         "cases": cases,
         "cases_per_second": rate,
@@ -190,12 +210,8 @@ impl Hunted<'_> {
             play(&machine, case).await? == Ended::Gone,
             "the server goes on"
         );
-        let log = ran(
-            &machine,
-            "sleep 0.3; grep -E 'ASSERTION|crashed by signal|==>|REDIS BUG REPORT START' /run/redis.log | head -4",
-        )
-        .await?;
+        let log = wrote(&machine).await?;
         machine.rewind().await?;
-        Ok(log.lines().map(str::to_owned).collect())
+        Ok(log)
     }
 }

@@ -1,0 +1,93 @@
+#!/bin/bash
+# Puts this build behind the services of a server that runs virtax v0.1.25 on
+# its own: control node and worker on one host, as virtax-install makes it
+# from its file for one host. Run it on that server, in this checkout.
+#
+#   rewind/install          builds, keeps the released files, installs
+#   rewind/install --undo   puts the released files back
+#
+# It stops every machine that runs there. It needs x86-64, sudo without a
+# password, the headers of the running kernel, and docker or podman for the
+# guest's init. The first build takes about half an hour on 8 processors.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+version=0.1.25
+kept=/var/lib/virtax-before-rewind
+guest=/usr/share/virtax/guest
+programs=(virtax-worker virtax-vmm virtax-control)
+services=(virtax-control virtax-storage virtax-worker)
+
+stops() {
+    echo "rewind: $*" >&2
+    exit 1
+}
+
+# What is installed gives way to the programs in $1, the module $2 and the
+# guest's init library named $3.
+puts() {
+    sudo systemctl stop virtax-worker virtax-storage virtax-control
+    for _ in $(seq 50); do
+        pgrep -x virtax-vmm >/dev/null || break
+        sudo pkill -x virtax-vmm || true
+        sleep 0.2
+    done
+    sudo rmmod virtax_host
+    sudo insmod "$2"
+    for program in "${programs[@]}"; do
+        sudo install -m 755 "$1/$program" "/usr/local/bin/$program"
+    done
+    echo "VIRTAX_GUEST_LIBRARY=$3" | sudo tee "$guest/manifest" >/dev/null
+    sudo systemctl start "${services[@]}"
+    for service in "${services[@]}"; do
+        systemctl is-active --quiet "$service" || stops "$service does not run: journalctl -u $service"
+    done
+}
+
+[ "$(uname -m)" = x86_64 ] || stops "it is for x86-64"
+for service in "${services[@]}"; do
+    systemctl cat "$service" >/dev/null 2>&1 || stops "there is no $service here: install virtax v$version on this host first"
+done
+
+if [ "${1:-}" = --undo ]; then
+    [ -d "$kept" ] || stops "nothing was installed over here"
+    puts "$kept" "$kept/virtax_host.ko" "$(cat "$kept/library")"
+    echo "rewind: virtax v$version as released runs again"
+    exit
+fi
+
+[ "$(modinfo -F version virtax_host)" = "$version" ] || stops "the virtax here is not v$version"
+headers=/lib/modules/$(uname -r)/build
+[ -e "$headers/include/config/auto.conf" ] || stops "the kernel's headers are missing: sudo apt install linux-headers-$(uname -r)"
+runner=$(command -v docker || command -v podman) || stops "docker or podman is needed"
+
+./setup --release
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+export VIRTAX_KERNEL_HEADERS=$headers CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
+cargo build --release --locked -p virtax-worker -p virtax-vmm -p virtax-control -p virtax-cli -p virtax-rewind-bench --bins
+module=$(find "$CARGO_TARGET_DIR/release/build" -path '*/out/module/virtax_host.ko' -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
+[ -n "$module" ] || stops "the module was not built"
+
+# The guest's init, built as a release builds it.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+printf '#!/bin/sh\nexec sudo %s "$@"\n' "$runner" >"$work/docker"
+chmod +x "$work/docker"
+library=$(PATH="$work:$PATH" guest/init/try/assets "$work/assets" | tail -1)
+
+if [ ! -d "$kept" ]; then
+    sudo mkdir "$kept.new"
+    for program in "${programs[@]}"; do
+        sudo cp -a "/usr/local/bin/$program" "$kept.new/"
+    done
+    released=$(modinfo -n virtax_host)
+    case "$released" in
+    *.zst) sudo zstd -dq "$released" -o "$kept.new/virtax_host.ko" ;;
+    *) sudo cp "$released" "$kept.new/virtax_host.ko" ;;
+    esac
+    sed -n 's/^VIRTAX_GUEST_LIBRARY=//p' "$guest/manifest" | sudo tee "$kept.new/library" >/dev/null
+    sudo mv "$kept.new" "$kept"
+fi
+sudo install -m 644 "$work/assets/init/$library" "$guest/assets/init/$library"
+puts "$CARGO_TARGET_DIR/release" "$module" "$library"
+echo "rewind: installed; vx and rewind-bench are in $CARGO_TARGET_DIR/release"

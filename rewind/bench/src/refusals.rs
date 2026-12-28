@@ -55,6 +55,15 @@ enum Case {
 }
 
 impl Case {
+    /// Whether to try again with a new point: a file system on a disk writes
+    /// some of it on its own a while after it is mounted or written to, and
+    /// such a machine goes back once that is done.
+    fn settles(self, why: &str, from: Instant) -> bool {
+        matches!(self, Self::ItsBootDiskWritten | Self::AnotherDiskWritten)
+            && why.contains("was written since")
+            && from.elapsed() < Duration::from_secs(30)
+    }
+
     /// Brings it about, and answers what the refusal said.
     async fn brought_about(self, bed: &Bed) -> Result<String> {
         let machine = bed.client.machine(&bed.machine);
@@ -82,8 +91,19 @@ impl Case {
                 let block = Block::new("data", &disk.id).mount_at("/data");
                 machine.plug(block).await?;
                 until(&machine, "grep -q ' /data ' /proc/mounts").await?;
-                points.push(point().await?);
-                machine.rewind().await.context("with a disk not written")?;
+                let from = Instant::now();
+                loop {
+                    points.push(point().await?);
+                    match machine.rewind().await {
+                        Ok(_) => break,
+                        Err(Error::Conflict(Conflict::CannotRewind { why, .. }))
+                            if self.settles(&why, from) =>
+                        {
+                            ran(&machine, "sync; sleep 1").await?;
+                        }
+                        Err(other) => return Err(other).context("with a disk not written"),
+                    }
+                }
                 ran(&machine, "echo x >/data/written; sync").await?;
                 "was written since"
             }
@@ -144,12 +164,8 @@ impl Case {
             ran(&machine, &format!("rm {MARK}")).await?;
             match machine.rewind().await {
                 Ok(_) => break,
-                // A file system on a disk writes some of it on its own a
-                // while after: such a machine goes back once that is done.
                 Err(Error::Conflict(Conflict::CannotRewind { why, .. }))
-                    if matches!(self, Self::ItsBootDiskWritten)
-                        && why.contains(says)
-                        && from.elapsed() < Duration::from_secs(30) =>
+                    if self.settles(&why, from) =>
                 {
                     ran(&machine, &format!("echo x >{MARK}; sync; sleep 1")).await?;
                 }

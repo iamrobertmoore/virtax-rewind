@@ -1,0 +1,30 @@
+{
+  "case_ms": {
+    "least": 243.82,
+    "median": 2779.157,
+    "most": 2868.031,
+    "of": 35,
+    "p99": 2868.031
+  },
+  "cases": 1,
+  "cases_per_second": 0.35699100464419237,
+  "found": {
+    "after_cases": 1,
+    "after_seconds": 2.801190574,
+    "commands": [
+      "MSETNX new -1 new -1 new 7"
+    ],
+    "cut_down_in": 24,
+    "log": [
+      "=== REDIS BUG REPORT START: Cut & paste starting from here ===",
+      "2:M 28 Dec 2026 22:06:56.639 # === ASSERTION FAILED OBJECT CONTEXT ===",
+      "2:M 28 Dec 2026 22:06:56.639 # === ASSERTION FAILED ===",
+      "2:M 28 Dec 2026 22:06:56.639 # ==> db.c:191 'de != NULL' is not true"
+    ],
+    "played_again_the_same": 10,
+    "seed": 184
+  },
+  "image": "docker.io/library/redis:7.0.9",
+  "keys": "200007",
+  "reset": "a new machine from the point"
+}

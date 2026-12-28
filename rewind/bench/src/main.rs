@@ -11,18 +11,22 @@
 //! `soak` puts a machine back for a long time while another loads its net
 //! and a third is captured and forked, and watches what the host holds.
 //! `refusals` brings about each reason a machine is not put back.
+//! `summary` writes the README's tables from the result files.
+//! `crash` ends a loaded Redis and brings it back, counted on the screen.
 //! `hunt` gives a loaded Redis random commands, each case from the same
 //! memory, until one ends it.
 
 mod bed;
 mod clean;
 mod count;
+mod crash;
 mod curve;
 mod hunt;
 mod rates;
 mod redis;
 mod refusals;
 mod soak;
+mod summary;
 
 use anyhow::{Context as _, Result};
 use clap::Parser;
@@ -101,6 +105,25 @@ enum Bench {
         #[arg(long)]
         out: Option<std::path::PathBuf>,
     },
+    /// Writes the README's tables from the result files, between their marks.
+    Summary {
+        #[arg(long, default_value = "rewind/results")]
+        results: std::path::PathBuf,
+        #[arg(long, default_value = "README.md")]
+        readme: std::path::PathBuf,
+    },
+    /// End a loaded Redis with one command and bring it back, counted on the
+    /// screen.
+    Crash {
+        #[arg(long, default_value_t = 20)]
+        seconds: u64,
+        #[arg(long, value_enum, default_value_t = Reset::Rewind)]
+        reset: Reset,
+        #[arg(long, default_value_t = 200_000)]
+        keys: usize,
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
     /// Random commands to a loaded Redis, reset after each case, until one
     /// ends it.
     Hunt {
@@ -113,6 +136,12 @@ enum Bench {
         /// How many keys the server holds at the point.
         #[arg(long, default_value_t = 200_000)]
         keys: usize,
+        /// The server: an image with redis-server and redis-cli in it.
+        #[arg(long, default_value = hunt::IMAGE)]
+        image: String,
+        /// Draws from the commands of today's servers too.
+        #[arg(long)]
+        wide: bool,
         #[arg(long)]
         out: Option<std::path::PathBuf>,
     },
@@ -123,6 +152,7 @@ async fn main() -> Result<()> {
     let bench = Bench::parse();
     // These make the machines they need themselves.
     let bench = match bench {
+        Bench::Summary { results, readme } => return summary::write(&results, &readme),
         Bench::Refusals { out } => return said(&refusals::refusals().await?, out),
         Bench::Curve { rounds, out } => return said(&curve::curve(rounds).await?, out),
         Bench::Soak { seconds, look, out } => {
@@ -132,14 +162,18 @@ async fn main() -> Result<()> {
         bench => bench,
     };
     let bed = match bench {
-        Bench::Hunt { .. } => Bed::make(hunt::IMAGE, hunt::RUNS, "true").await?,
+        Bench::Hunt { ref image, .. } => Bed::make(image, hunt::RUNS, "true").await?,
+        Bench::Crash { .. } => Bed::make(hunt::IMAGE, hunt::RUNS, "true").await?,
         _ => {
             let up = "until [ -s /run/count ]; do sleep 0.01; done";
             Bed::make(bed::IMAGE, bed::COUNTS, up).await?
         }
     };
     let (measured, out) = match bench {
-        Bench::Refusals { .. } | Bench::Curve { .. } | Bench::Soak { .. } => return Ok(()),
+        Bench::Refusals { .. }
+        | Bench::Curve { .. }
+        | Bench::Soak { .. }
+        | Bench::Summary { .. } => return Ok(()),
         Bench::Clean {
             rounds,
             writes,
@@ -160,11 +194,22 @@ async fn main() -> Result<()> {
             };
             (rates::rates(&bed, &asked).await, out)
         }
+        Bench::Crash {
+            seconds,
+            reset,
+            keys,
+            out,
+        } => {
+            let span = Duration::from_secs(seconds);
+            (crash::crash(&bed, reset, span, keys).await, out)
+        }
         Bench::Hunt {
             seconds,
             reset,
             seed,
             keys,
+            image,
+            wide,
             out,
         } => {
             let asked = hunt::Asked {
@@ -172,6 +217,8 @@ async fn main() -> Result<()> {
                 span: Duration::from_secs(seconds),
                 seed,
                 keys,
+                image,
+                wide,
             };
             (hunt::hunt(&bed, &asked).await, out)
         }

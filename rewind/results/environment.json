@@ -1,0 +1,18 @@
+{
+  "commit": "fe0034c957d97e7c7563c994851681240c8c45d8",
+  "built": "cargo build --release, as the repository sets it",
+  "harness": "the same commit, opt-level 2; refusals.json is of the harness as it is here",
+  "began": "2026-12-28T21:44:52+00:00",
+  "machine": "Google Cloud n2-standard-8, nested virtualisation",
+  "processor": "Intel(R) Xeon(R) CPU @ 2.80GHz",
+  "processors": "8",
+  "memory_gib": 31,
+  "kernel": "7.0.0-1022-gcp",
+  "system": "Ubuntu 26.04.1 LTS",
+  "sha256": {
+    "/usr/local/bin/virtax-worker": "f225494cf9c3b2cd9aab2f4adda1bef611c154f18819d99bb1a17a658a423b64",
+    "/usr/local/bin/virtax-vmm": "679c6c99b113991195e75d9d68e6cbad8f78d7ae45130b864df19eec360f8fe0",
+    "/usr/local/bin/virtax-control": "ab41dba1de95065c38e14b5a2ae1d06687b0969f28e8fa900281884acce66925",
+    "virtax_host.ko": "dc38e9086fa468028357ad15bcb0d690fb01853d9117fbab34f788b69ffea5e1"
+  }
+}

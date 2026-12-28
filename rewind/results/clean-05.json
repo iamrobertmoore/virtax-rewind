@@ -1,0 +1,28 @@
+{
+  "call_ms": {
+    "least": 5.988,
+    "median": 7.132,
+    "most": 11.706,
+    "of": 1000,
+    "p99": 8.668
+  },
+  "clean": 1000,
+  "held_still_ms": {
+    "least": 4.563,
+    "median": 5.704,
+    "most": 10.178,
+    "of": 1000,
+    "p99": 7.064
+  },
+  "pages_median": 4914,
+  "rounds": 1000,
+  "until_first_exec_ms": {
+    "least": 22.91,
+    "median": 30.885,
+    "most": 86.994,
+    "of": 1000,
+    "p99": 36.628
+  },
+  "vmm_process": "the same throughout",
+  "written_mib": 4
+}

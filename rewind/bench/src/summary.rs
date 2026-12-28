@@ -1,0 +1,261 @@
+//! The tables of the README, from the result files and nothing else: what
+//! the README says between a pair of `<!-- NAME -->` marks is what this makes
+//! of `rewind/results`, and a test here fails when it is not.
+
+use std::fmt::Write as _;
+use std::path::Path;
+
+use anyhow::{Context as _, Result, ensure};
+use serde_json::Value;
+
+/// How many batches of checked rewinds there are.
+const BATCHES: usize = 10;
+
+struct Results<'a>(&'a Path);
+
+impl Results<'_> {
+    fn read(&self, name: &str) -> Result<Value> {
+        let at = self.0.join(name).with_extension("json");
+        let text = std::fs::read_to_string(&at)
+            .with_context(|| format!("cannot read {}", at.display()))?;
+        serde_json::from_str(&text).with_context(|| format!("{} is no JSON", at.display()))
+    }
+}
+
+fn number(of: &Value, at: &str) -> Result<f64> {
+    of.pointer(at)
+        .and_then(Value::as_f64)
+        .with_context(|| format!("no number at {at}"))
+}
+
+/// Milliseconds or a rate as they are read: three figures, no more.
+fn short(number: f64) -> String {
+    match number {
+        ..10.0 => format!("{number:.1}"),
+        ..1000.0 => format!("{number:.0}"),
+        _ => thousands(number),
+    }
+}
+
+fn thousands(number: f64) -> String {
+    let digits = format!("{number:.0}");
+    let mut said = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            said.push(',');
+        }
+        said.push(digit);
+    }
+    said
+}
+
+fn median_and_p99(of: &Value, at: &str) -> Result<String> {
+    median_and(of, at, "p99")
+}
+
+fn median_and_slowest(of: &Value, at: &str) -> Result<String> {
+    median_and(of, at, "most")
+}
+
+fn median_and(of: &Value, at: &str, other: &str) -> Result<String> {
+    Ok(format!(
+        "{} / {}",
+        short(number(of, &format!("{at}/median"))?),
+        short(number(of, &format!("{at}/{other}"))?)
+    ))
+}
+
+/// Each part of the README that is made here, by the name of its marks.
+pub fn parts(results: &Path) -> Result<Vec<(&'static str, String)>> {
+    let results = Results(results);
+    Ok(vec![
+        ("headline", headline(&results)?),
+        ("rates", rates(&results)?),
+        ("by-pages", by_pages(&results)?),
+        ("by-size", by_size(&results)?),
+        ("checks", checks(&results)?),
+    ])
+}
+
+fn headline(results: &Results) -> Result<String> {
+    let one = results.read("rates-1-at-once")?;
+    Ok(format!(
+        "**{} ms** to put a running machine back, against {} ms to make a new one from the same point. \
+         With the same work after every reset, that is **{} resets a second** against {}.\n",
+        short(number(&one, "/rewind/reset_ms/median")?),
+        short(number(&one, "/start_from_a_point/reset_ms/median")?),
+        short(number(&one, "/rewind/per_second")?),
+        short(number(&one, "/start_from_a_point/per_second")?),
+    ))
+}
+
+fn rates(results: &Results) -> Result<String> {
+    let mut said = String::from(
+        "| | Reset, median / p99 | Reset and work, median / p99 | Resets a second |\n|---|---|---|---|\n",
+    );
+    for (file, at_once) in [("rates-1-at-once", "one"), ("rates-4-at-once", "four")] {
+        let rates = results.read(file)?;
+        for (way, name) in [
+            ("rewind", "Rewind"),
+            ("start_from_a_point", "New machine from the point"),
+        ] {
+            writeln!(
+                said,
+                "| {name}, {at_once} at a time | {} ms | {} ms | {} |",
+                median_and_p99(&rates, &format!("/{way}/reset_ms"))?,
+                median_and_p99(&rates, &format!("/{way}/reset_and_work_ms"))?,
+                short(number(&rates, &format!("/{way}/per_second"))?),
+            )?;
+        }
+        writeln!(
+            said,
+            "| New machine, {at_once} at a time, were its removal free | | | {} |",
+            short(number(
+                &rates,
+                "/start_from_a_point/per_second_were_removal_free"
+            )?),
+        )?;
+    }
+    let stock = results.read("rates-stock")?;
+    writeln!(
+        said,
+        "| New machine, one at a time, on virtax v0.1.25 as released | {} ms | {} ms | {} |",
+        median_and_p99(&stock, "/start_from_a_point/reset_ms")?,
+        median_and_p99(&stock, "/start_from_a_point/reset_and_work_ms")?,
+        short(number(&stock, "/start_from_a_point/per_second")?),
+    )?;
+    Ok(said)
+}
+
+fn by_pages(results: &Results) -> Result<String> {
+    let curve = results.read("curve")?;
+    let mut said = String::from(
+        "| Pages undone | Machine held still, median / slowest of 20 | Whole call, median / slowest of 20 |\n|---|---|---|\n",
+    );
+    for row in rows(&curve, "/by_pages_written_in_4_gib")? {
+        writeln!(
+            said,
+            "| {} | {} ms | {} ms |",
+            thousands(number(row, "/pages_undone_median")?),
+            median_and_slowest(row, "/held_still_ms")?,
+            median_and_slowest(row, "/call_ms")?,
+        )?;
+    }
+    Ok(said)
+}
+
+fn by_size(results: &Results) -> Result<String> {
+    let curve = results.read("curve")?;
+    let mut said = String::from(
+        "| Machine's memory | Pages undone | Rewind, median / slowest of 20 | New machine until its first command, median |\n|---|---|---|---|\n",
+    );
+    for row in rows(&curve, "/by_memory_size")? {
+        writeln!(
+            said,
+            "| {} GiB | {} | {} ms | {} ms |",
+            number(row, "/gib")?,
+            thousands(number(row, "/pages_undone_median")?),
+            median_and_slowest(row, "/call_ms")?,
+            short(number(
+                row,
+                "/start_from_a_point_until_first_exec_ms/median"
+            )?),
+        )?;
+    }
+    let clean = results.read("clean-01")?;
+    writeln!(
+        said,
+        "\nThe rewinds of `clean-01.json`, in a machine of 1 GiB, had run a first command {} ms after the call began, at the median.",
+        short(number(&clean, "/until_first_exec_ms/median")?),
+    )?;
+    Ok(said)
+}
+
+fn rows<'a>(of: &'a Value, at: &str) -> Result<&'a Vec<Value>> {
+    of.pointer(at)
+        .and_then(Value::as_array)
+        .with_context(|| format!("no rows at {at}"))
+}
+
+fn checks(results: &Results) -> Result<String> {
+    let mut said = String::from("| Check | Result | File |\n|---|---|---|\n");
+    let (mut rounds, mut clean) = (0.0, 0.0);
+    for batch in 1..=BATCHES {
+        let batch = results.read(&format!("clean-{batch:02}"))?;
+        rounds += number(&batch, "/rounds")?;
+        clean += number(&batch, "/clean")?;
+    }
+    writeln!(
+        said,
+        "| Rewinds checked from inside the machine | {} of {} clean | `clean-01.json` to `clean-{BATCHES:02}.json` |",
+        thousands(clean),
+        thousands(rounds),
+    )?;
+    let soak = results.read("soak")?;
+    ensure!(
+        soak["module_before"] == soak["module_after"],
+        "the host module holds other than it did before the soak"
+    );
+    writeln!(
+        said,
+        "| {} minutes with network load, captures and forks beside it | {} of {} clean, the module holds what it held before; the call took {} ms at the median, {} ms at p99, {} ms at most | `soak.json` |",
+        short(number(&soak, "/seconds")? / 60.0),
+        thousands(number(&soak, "/clean")?),
+        thousands(number(&soak, "/rewinds")?),
+        short(number(&soak, "/times/call_ms/median")?),
+        short(number(&soak, "/times/call_ms/p99")?),
+        short(number(&soak, "/times/call_ms/most")?),
+    )?;
+    let refusals = results.read("refusals")?;
+    writeln!(
+        said,
+        "| Reasons to refuse, each brought about on purpose | {} of {} refused | `refusals.json` |",
+        number(&refusals, "/refused")?,
+        number(&refusals, "/of")?,
+    )?;
+    Ok(said)
+}
+
+/// The bytes of `text` between a pair of marks.
+fn between(text: &str, name: &str) -> Option<std::ops::Range<usize>> {
+    let open = format!("<!-- {name} -->\n");
+    let from = text.find(&open)? + open.len();
+    let length = text[from..].find(&format!("<!-- /{name} -->"))?;
+    Some(from..from + length)
+}
+
+/// Puts each part in the README, between its marks.
+pub fn write(results: &Path, readme: &Path) -> Result<()> {
+    let mut text = std::fs::read_to_string(readme)
+        .with_context(|| format!("cannot read {}", readme.display()))?;
+    for (name, part) in parts(results)? {
+        let at = between(&text, name).with_context(|| format!("no marks named {name}"))?;
+        text.replace_range(at, &part);
+    }
+    std::fs::write(readme, text).with_context(|| format!("cannot write {}", readme.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_are_said_in_three_figures() {
+        assert_eq!(short(8.216), "8.2");
+        assert_eq!(short(74.455), "74");
+        assert_eq!(thousands(999.6), "1,000");
+        assert_eq!(thousands(100_000.0), "100,000");
+        assert_eq!(thousands(1_234_567.0), "1,234,567");
+    }
+
+    #[test]
+    fn the_readme_says_what_the_result_files_say() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let readme = std::fs::read_to_string(here.join("../../README.md")).expect("the README");
+        for (name, part) in parts(&here.join("../results")).expect("the results") {
+            let said = between(&readme, name)
+                .unwrap_or_else(|| panic!("the README has no part between the marks {name}"));
+            assert_eq!(&readme[said], part, "the README's part {name}");
+        }
+    }
+}

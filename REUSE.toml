@@ -95,3 +95,10 @@ path = "rewind/**"
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Robert Moore"
 SPDX-License-Identifier = "MIT"
+
+# What this patch set says of itself.
+[[annotations]]
+path = ["README.md", "CHANGELOG.md"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Robert Moore"
+SPDX-License-Identifier = "Apache-2.0"
