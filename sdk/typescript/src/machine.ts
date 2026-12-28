@@ -1,4 +1,4 @@
-import type { Bytes, Cancel, Described, DiskId, Duplex, Json, MachineId, Matching, NetworkId, NodeName, Ref, Seconds, ServiceName, Update } from "./common.js";
+import type { Bytes, Cancel, Described, DiskId, Duplex, Json, MachineId, Matching, NetworkId, NodeName, PointId, Ref, Seconds, ServiceName, Update } from "./common.js";
 import type { Disk } from "./disk.js";
 import type { EfiImage, EfiResume, OciImage, OciResume } from "./image.js";
 import type { Egress, Network } from "./network.js";
@@ -276,6 +276,16 @@ export interface MoveProgress {
   readonly why?: string;
 }
 
+/** What a rewind did. */
+export interface Rewound {
+  /** The point the machine is back at. */
+  readonly point: PointId;
+  /** The pages of memory it had written since, each undone. */
+  readonly pages: number;
+  /** Milliseconds, with their part: how long the machine was held still. */
+  readonly heldStill: number;
+}
+
 type Inside = OciMachine | MachineId;
 
 export interface DeviceBuilders {
@@ -344,6 +354,8 @@ export interface Machines {
   move(machine: Ref<Machine>, options: { to?: NodeName; heldStillAtMost?: number } & Waiting): Promise<Arrival>;
   /** Brings back a machine the cluster moved to a worker which has not run it: it is on the worker it came from again, which lets it run on. The worker it moved to is asked first whether it runs it; when that worker is silent, only `silent` (the caller has made sure it does not run the machine) brings it back. Under the cluster's second rules. */
   back(machine: Ref<Machine>, options?: { silent?: boolean } & Cancel): Promise<Machine>;
+  /** Puts a running machine back to its latest point where it runs: the same machine, at the same addresses, with the memory, processors and devices it had then. `point`, when given, must be its latest. Every session open to it (a command, its logs, its console, a tunnel) ends with an error, and is to be opened again. Refused as `cannot-rewind`, with why, when one of its disks was written since or another point was taken since: the machine then runs on as it was, unless `why` says otherwise. */
+  rewind(machine: Ref<Machine>, point?: Ref<Point>, options?: Cancel): Promise<Rewound>;
   /** How the move of a machine goes, as the worker it is leaving tells it: where it stands now, then again at each step and after each round of its memory, and at the end whether it is done or failed, after which nothing more comes. A machine that is not moving fails as `not-moving`. */
   moving(machine: Ref<Machine>, options?: Cancel): AsyncIterable<MoveProgress>;
 

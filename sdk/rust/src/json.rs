@@ -50,6 +50,15 @@ impl Serialize for Seconds {
     }
 }
 
+/// A span as milliseconds with their part, to the microsecond: a rewind is over in a few of them.
+struct Millis(Duration);
+
+impl Serialize for Millis {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_f64(self.0.as_micros() as f64 / 1000.0)
+    }
+}
+
 /// Writes an object's fields; one that has no value is left out.
 struct Object<M>(M);
 
@@ -287,6 +296,16 @@ impl Serialize for Machine {
         out.maybe("gently", self.gently.map(Seconds))?;
         out.maybe("calledOff", self.called_off.as_ref())?;
         out.field("needs", &self.needs)?;
+        out.end()
+    }
+}
+
+impl Serialize for crate::Rewound {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut out = object(serializer)?;
+        out.field("point", &self.point)?;
+        out.field("pages", &self.pages)?;
+        out.field("heldStill", &Millis(self.held_still))?;
         out.end()
     }
 }
@@ -800,6 +819,10 @@ fn conflict<M: SerializeMap>(failure: &Conflict, out: &mut Object<M>) -> Result<
         }
         Conflict::KeyTwice { key } => out.field("key", key),
         Conflict::NotMoving { machine } => out.field("machine", machine),
+        Conflict::CannotRewind { machine, why } => {
+            out.field("machine", machine)?;
+            out.field("why", why)
+        }
         Conflict::ExecNameTaken { exec } => out.field("exec", exec),
         Conflict::CannotFollow { applies, agreed } => {
             out.field("applies", applies)?;

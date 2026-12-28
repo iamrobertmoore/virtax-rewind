@@ -796,6 +796,19 @@ impl m::machine_server::Machine for Fake {
         }))
     }
 
+    async fn rewind(
+        &self,
+        request: Request<m::RewindRequest>,
+    ) -> Result<Response<m::RewindAnswer>, Status> {
+        self.state.asked("Machine.Rewind", request.get_ref())?;
+        let request = request.into_inner();
+        Ok(Response::new(m::RewindAnswer {
+            point: request.point.unwrap_or_else(|| "pnt_1".to_owned()),
+            pages: 512,
+            held_still: 2350,
+        }))
+    }
+
     async fn r#move(
         &self,
         request: Request<m::MoveRequest>,

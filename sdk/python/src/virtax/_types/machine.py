@@ -62,6 +62,7 @@ __all__ = [
     "Placed",
     "RemovedMachine",
     "RemovedWithDisks",
+    "Rewound",
     "Rule",
     "SecretFile",
     "Shape",
@@ -418,6 +419,18 @@ class MoveProgress:
     """How long the machine was held still for the switch, once it has been."""
     why: str | None
     """In plain words, why it failed: the words the cluster's events give for a move that is called off."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Rewound:
+    """What a rewind did."""
+
+    point: PointId
+    """The point the machine is back at."""
+    pages: int
+    """The pages of memory it had written since, each undone."""
+    held_still: timedelta = field(metadata={"unit": "micros"})
+    """How long the machine was held still."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

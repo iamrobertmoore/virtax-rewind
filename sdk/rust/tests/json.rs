@@ -339,6 +339,16 @@ async fn a_disk_a_network_and_a_point_are_the_same_json_as_the_apis() {
 }
 
 #[tokio::test]
+async fn a_rewind_says_how_long_the_machine_was_held_still_in_milliseconds() {
+    let (_fake, client) = Fake::start().await;
+    let rewound = client.machine("mch_1").rewind().await.unwrap();
+    assert_eq!(
+        serde_json::to_value(&rewound).unwrap(),
+        serde_json::json!({ "point": "pnt_1", "pages": 512, "heldStill": 2.35 })
+    );
+}
+
+#[tokio::test]
 async fn a_failure_is_its_class_its_sentence_and_its_fields() {
     let (fake, client) = Fake::start().await;
     fake.fail(

@@ -1199,6 +1199,13 @@ pub enum Conflict {
         /// The machine.
         machine: MachineId,
     },
+    /// The machine is not put back to its latest point: it runs on as it was, unless `why` says otherwise.
+    CannotRewind {
+        /// The machine.
+        machine: MachineId,
+        /// Why, in words.
+        why: String,
+    },
     /// The node's build cannot apply the rules the cluster has agreed to: it is not let in, and asks again once it
     /// runs a build that can.
     CannotFollow {
@@ -1334,6 +1341,7 @@ impl Conflict {
             Self::KeyTwice { .. } => "the gateway has this key already",
             Self::ExecNameTaken { .. } => "a command of that name runs in the machine already",
             Self::NotMoving { .. } => "the machine is not moving",
+            Self::CannotRewind { .. } => "the machine is not put back to its latest point",
             Self::CannotFollow { .. } => {
                 "the node's build cannot apply the rules the cluster has agreed to"
             }
@@ -1450,6 +1458,9 @@ impl fmt::Display for Conflict {
             Self::KeyTwice { key } => Said::new(self.reason()).field("key", key),
             Self::ExecNameTaken { exec } => Said::new(self.reason()).field("exec", exec),
             Self::NotMoving { machine } => Said::new(self.reason()).field("machine", machine),
+            Self::CannotRewind { machine, why } => Said::new(self.reason())
+                .field("machine", machine)
+                .field("why", why),
             Self::CannotFollow { applies, agreed } => Said::new(self.reason())
                 .field("applies", format!("{}-{}", applies.from, applies.to))
                 .field("agreed", agreed),
@@ -2479,6 +2490,13 @@ fn known(name: &str, bytes: &[u8], sentence: &str) -> Option<Error> {
             let it: model::NotMoving = decoded(bytes)?;
             Error::Conflict(Conflict::NotMoving {
                 machine: it.machine.into(),
+            })
+        }
+        "virtax.machine.CannotRewind" => {
+            let it: model::CannotRewind = decoded(bytes)?;
+            Error::Conflict(Conflict::CannotRewind {
+                machine: it.machine.into(),
+                why: it.why,
             })
         }
         "virtax.cluster.CannotFollow" => {

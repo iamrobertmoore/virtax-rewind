@@ -44,6 +44,7 @@ __all__ = [
     "Busy",
     "CannotFollow",
     "CannotProveWildcard",
+    "CannotRewind",
     "CertificateInUse",
     "CertificateRefused",
     "Closed",
@@ -285,6 +286,15 @@ class CannotFollow(ConflictFailure):
     names: ClassVar[tuple[str, ...]] = ("virtax.cluster.CannotFollow",)
     applies: Applies | None
     agreed: int
+
+
+@dataclass(frozen=True, slots=True)
+class CannotRewind(ConflictFailure):
+    """The machine is not put back to its latest point: it runs on as it was, unless `why` says otherwise."""
+
+    names: ClassVar[tuple[str, ...]] = ("virtax.machine.CannotRewind",)
+    machine: MachineId
+    why: str
 
 
 @dataclass(frozen=True, slots=True)

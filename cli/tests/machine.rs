@@ -527,6 +527,33 @@ impl m::machine_server::Machine for Fake {
         }))
     }
 
+    /// The latest point of the fake's machines is pnt_2.
+    async fn rewind(
+        &self,
+        request: Request<m::RewindRequest>,
+    ) -> Result<Response<m::RewindAnswer>, Status> {
+        let request = request.into_inner();
+        match request.point.as_deref() {
+            None | Some("pnt_2") => Ok(Response::new(m::RewindAnswer {
+                point: "pnt_2".to_owned(),
+                pages: 512,
+                held_still: 2350,
+            })),
+            Some(_) => {
+                let why = "its latest point is pnt_2, and it goes back to no other";
+                Err(virtax_program::failure(
+                    Code::FailedPrecondition,
+                    format!("the machine is not put back to its latest point: {why}"),
+                    "virtax.machine.CannotRewind",
+                    &model::CannotRewind {
+                        machine: request.machine,
+                        why: why.to_owned(),
+                    },
+                ))
+            }
+        }
+    }
+
     async fn r#move(&self, request: Request<m::MoveRequest>) -> Result<Response<Placed>, Status> {
         let machine = request.into_inner().machine;
         note(&ORDER, format!("move {machine}"));
@@ -908,6 +935,7 @@ fn the_group_lists_its_commands() {
         "wake",
         "capture",
         "move",
+        "rewind",
         "resize",
         "plug",
         "unplug",
@@ -1743,6 +1771,57 @@ async fn get_says_what_a_machine_is_waiting_for() {
     );
     let output = vx(api, &["machine", "get", "m-1"], b"").await;
     assert!(!text(&output.stdout).contains("Waiting for"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rewind_says_the_point_the_pages_undone_and_how_long_the_machine_was_held_still() {
+    let api = serve(83).await;
+    for words in [
+        ["machine", "rewind", "m-1"].as_slice(),
+        ["machine", "rewind", "m-1", "--to", "pnt_2"].as_slice(),
+    ] {
+        let output = vx(api, words, b"").await;
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        assert_eq!(
+            text(&output.stdout),
+            "The machine m-1 is back at the point pnt_2: 512 pages undone, held still for 2.35 ms.\n"
+        );
+    }
+    let output = vx(api, &["--json", "machine", "rewind", "m-1"], b"").await;
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({ "point": "pnt_2", "pages": 512, "heldStill": 2.35 })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rewind_to_a_point_that_is_not_the_latest_is_refused_with_why() {
+    let api = serve(84).await;
+    let words = ["machine", "rewind", "m-1", "--to", "pnt_1"];
+    let output = vx(api, &words, b"").await;
+    assert_eq!(output.status.code(), Some(4));
+    assert_eq!(text(&output.stdout), "");
+    let said = text(&output.stderr);
+    assert!(
+        said.starts_with("error: the machine is not put back to its latest point"),
+        "{said}"
+    );
+    assert!(
+        said.contains("its latest point is pnt_2, and it goes back to no other"),
+        "{said}"
+    );
+    let output = vx(
+        api,
+        &["--json", "machine", "rewind", "m-1", "--to", "pnt_1"],
+        b"",
+    )
+    .await;
+    let json: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(
+        json["why"],
+        "its latest point is pnt_2, and it goes back to no other"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

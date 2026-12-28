@@ -6,7 +6,7 @@ field(metadata={"wire": NAME}) names another). What the hint says decides the re
     hint allows None;
   - a Literal of words: the enum's value as its word (virtax._words);
   - datetime: a google.protobuf.Timestamp, in UTC; timedelta: a whole number of the unit the field's metadata names
-    ("seconds" or "millis");
+    ("seconds", "millis" or "micros");
   - X | None: the field left out when it has presence on the wire and is not set;
   - tuple[X, ...]: a repeated field; dict[str, X]: a map;
   - a dataclass: the message, read the same way;
@@ -155,6 +155,8 @@ def _value(hint: Any, value: Any, wire: Any, metadata: Mapping[str, object]) -> 
         return datetime.fromtimestamp(stamp.seconds, timezone.utc) + timedelta(microseconds=stamp.nanos // 1000)
     if hint is timedelta:
         unit = metadata.get("unit", "seconds")
+        if unit == "micros":
+            return timedelta(microseconds=value)
         return timedelta(milliseconds=value) if unit == "millis" else timedelta(seconds=value)
     if dataclasses.is_dataclass(hint):
         return decode(cast(type, hint), value)

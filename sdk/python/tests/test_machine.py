@@ -197,6 +197,26 @@ def test_capture(control: str) -> None:
         assert [one.name for one in ready.disks] == ["boot"]
 
 
+def test_rewind(control: str) -> None:
+    with virtax.Client(control, proof="vk_test") as client:
+        machine = made(client)
+        first = client.machine.capture(machine)
+        assert client.machine.rewind(machine) == virtax.Rewound(
+            point=first.id, pages=512, held_still=timedelta(microseconds=2350)
+        )
+        second = client.machine.capture(machine)
+        assert client.machine.rewind(machine, second).point == second.id
+        assert client.machine.rewind(machine.id, second.id).point == second.id
+        try:
+            client.machine.rewind(machine, first)
+        except virtax.Conflict as error:
+            assert error.failure == virtax.CannotRewind(
+                machine=machine.id, why=f"its latest point is {second.id}, and it goes back to no other"
+            )
+        else:
+            raise AssertionError("not refused")
+
+
 def test_console(control: str) -> None:
     with virtax.Client(control, proof="vk_test") as client:
         machine = made(client)

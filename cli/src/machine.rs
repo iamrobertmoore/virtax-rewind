@@ -60,6 +60,10 @@ pub enum Machine {
     Move(Move),
     #[command(about = "Bring back a machine that was moved to a worker which has not run it")]
     Back(Back),
+    #[command(
+        about = "Put a running machine back to its latest point where it runs, with the memory it had then"
+    )]
+    Rewind(Rewind),
     #[command(about = "Change how many processors and how much memory a running machine has")]
     Resize(Resize),
     #[command(about = "Give a machine one more disk or net")]
@@ -122,6 +126,7 @@ impl Machine {
             Self::Capture(command) => command.run(cx).await,
             Self::Move(command) => command.run(cx).await,
             Self::Back(command) => command.run(cx).await,
+            Self::Rewind(command) => command.run(cx).await,
             Self::Resize(command) => command.run(cx).await,
             Self::Plug(command) => command.run(cx).await,
             Self::Unplug(command) => command.run(cx).await,
@@ -909,6 +914,38 @@ impl Back {
         let on = machine.on.clone().map(String::from).unwrap_or_default();
         let view = View::Text(format!("The machine {} is on {on} again.", machine.id));
         placed_answer(cx, &machine, view)
+    }
+}
+
+#[derive(Args)]
+pub struct Rewind {
+    #[arg(help = "the machine", add = completion::thing(Thing::Machine))]
+    pub machine: String,
+    #[arg(
+        long,
+        value_name = "POINT",
+        help = "the point, which must be the machine's latest; its latest, unless given",
+        add = completion::thing(Thing::Point)
+    )]
+    pub to: Option<String>,
+}
+
+impl Rewind {
+    async fn run(self, cx: &mut Cx) -> Ran {
+        let mut rewind = cx.client().await?.machine(self.machine.as_str()).rewind();
+        if let Some(to) = self.to {
+            rewind = rewind.to(to);
+        }
+        let rewound = rewind.await?;
+        let view = View::Text(format!(
+            "The machine {} is back at the point {}: {} undone, held still for {}.",
+            self.machine,
+            rewound.point,
+            shown::pages(rewound.pages),
+            shown::brief(rewound.held_still)
+        ));
+        cx.out.answer(answer(&rewound), view);
+        Ok(0)
     }
 }
 

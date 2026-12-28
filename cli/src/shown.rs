@@ -35,6 +35,19 @@ pub fn processors(count: u64) -> String {
     }
 }
 
+pub fn pages(count: u64) -> String {
+    if count == 1 {
+        "1 page".to_owned()
+    } else {
+        format!("{count} pages")
+    }
+}
+
+/// A span too short for seconds, in milliseconds to the hundredth.
+pub fn brief(span: std::time::Duration) -> String {
+    format!("{:.2} ms", span.as_secs_f64() * 1000.0)
+}
+
 pub fn span(seconds: u64) -> String {
     let Some(first) = SPAN_UNITS.iter().position(|(unit, _)| seconds >= *unit) else {
         return "0s".to_owned();

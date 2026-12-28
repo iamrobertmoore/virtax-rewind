@@ -369,6 +369,7 @@ export const givenOrder: Readonly<Record<string, readonly string[]>> = {
   "Machine.Hibernate": ["machine"],
   "Machine.Wake": ["machine"],
   "Machine.Capture": ["machine"],
+  "Machine.Rewind": ["machine"],
   "Machine.Moving": ["machine"],
   "Inside.Logs": ["machine"],
   "Host.Get": ["host"],
@@ -718,7 +719,11 @@ export async function control(options: ControlOptions = {}): Promise<Control> {
     }
   };
 
+  /** The latest point of each machine, taken of it where it runs now: a rewind goes back to no other. */
+  const latest = new Map<string, string>();
+
   const setPhase = (m: W, phase: string) => {
+    if (phase === "PHASE_STOPPED" || phase === "PHASE_HIBERNATED") latest.delete(m["id"]);
     if (m["phase"] !== phase) happen({ machine_phase: { machine: m["id"], from: m["phase"], to: phase } });
     m["phase"] = phase;
     m["wanted"] = phase;
@@ -1351,7 +1356,17 @@ export async function control(options: ControlOptions = {}): Promise<Control> {
       const m = machine(request["machine"]);
       running(m, "PHASE_RUNNING", "PHASE_PAUSED", "PHASE_HIBERNATED");
       const { inside: _inside, ...point } = capture(m, request);
+      if (m["phase"] !== "PHASE_HIBERNATED") latest.set(m["id"], point["id"]);
       return point;
+    },
+    "Machine.Rewind": ({ request }) => {
+      const m = machine(request["machine"]);
+      running(m, "PHASE_RUNNING");
+      const cannot = (why: string) => new Failed("conflict", `the machine is not put back to its latest point: ${why}`, { machine: m["id"], why }, "virtax.machine.CannotRewind");
+      const point = latest.get(m["id"]);
+      if (point === undefined) throw cannot("no point was taken of it since it started here, or since this worker did");
+      if (request["point"] && request["point"] !== point) throw cannot(`its latest point is ${point}, and it goes back to no other`);
+      return { point, pages: 512, held_still: 2350 };
     },
     "Machine.Move": ({ request }) => {
       const span = request["held_still_at_most"];
@@ -1361,6 +1376,7 @@ export async function control(options: ControlOptions = {}): Promise<Control> {
       const to = request["to"] ?? (m["on"] === "worker-1" ? "worker-2" : "worker-1");
       happen({ machine_moved: { machine: m["id"], from: m["on"], to } });
       m["on"] = to;
+      latest.delete(m["id"]);
       return m;
     },
     "Machine.Resize": ({ request }) => {

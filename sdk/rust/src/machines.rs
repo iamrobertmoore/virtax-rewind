@@ -495,6 +495,16 @@ impl MachineHandle {
         }
     }
 
+    /// Puts a running machine back to its latest point where it runs: the same machine, at the same addresses, with
+    /// the memory, processors and devices it had then. Its disks are not put back.
+    pub fn rewind(&self) -> Rewind {
+        Rewind {
+            client: self.client.clone(),
+            id: self.id.clone(),
+            to: None,
+        }
+    }
+
     /// Changes how many processors and how much memory a running machine has, to the totals given.
     pub fn resize(&self) -> Resize {
         Resize {
@@ -1437,6 +1447,57 @@ sends!(Back => Machine, |this| {
     };
     let placed = this.client.services.machine.clone().back(request).await?;
     Machine::from_wire(placed.into_inner())
+});
+
+/// What a rewind did: the point the machine is back at, and what it took.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Rewound {
+    /// The point the machine is back at.
+    pub point: PointId,
+    /// The pages of memory it had written since, each undone.
+    pub pages: u64,
+    /// How long the machine was held still.
+    pub held_still: Duration,
+}
+
+/// Puts a running machine back to its latest point where it runs: [`MachineHandle::rewind`]. Every session open to it
+/// (a command, its logs, its console, a tunnel) ends with an error, and is to be opened again.
+///
+/// # Errors
+///
+/// [`Conflict::CannotRewind`](crate::Conflict::CannotRewind) when one of its disks was written since the point, when
+/// the point named is not its latest, or when it has none to go back to: the machine then runs on as it was, unless
+/// `why` says otherwise. [`Missing::NoSuchMachine`](crate::Missing::NoSuchMachine),
+/// [`Conflict::WrongPhase`](crate::Conflict::WrongPhase) when it is not running, and
+/// [`Unavailable::Unreachable`](crate::Unavailable::Unreachable) when its worker does not answer.
+#[derive(Clone, Debug)]
+#[must_use = "nothing is put back until this is awaited"]
+pub struct Rewind {
+    client: Client,
+    id: MachineId,
+    to: Option<PointId>,
+}
+
+impl Rewind {
+    /// To this point, which must be the machine's latest: refused when another was taken since.
+    pub fn to(mut self, point: impl Into<PointId>) -> Self {
+        self.to = Some(point.into());
+        self
+    }
+}
+
+sends!(Rewind => Rewound, |this| {
+    let request = api::RewindRequest {
+        machine: this.id.into(),
+        point: this.to.map(String::from),
+    };
+    let rewound = this.client.services.machine.clone().rewind(request).await?.into_inner();
+    Ok(Rewound {
+        point: rewound.point.into(),
+        pages: rewound.pages,
+        held_still: Duration::from_micros(rewound.held_still),
+    })
 });
 
 /// Changes a running machine's processors and memory to the totals given: [`MachineHandle::resize`].

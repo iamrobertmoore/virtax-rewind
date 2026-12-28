@@ -36,6 +36,7 @@ from virtax._types.machine import (
     Placed,
     RemovedMachine,
     RemovedWithDisks,
+    Rewound,
     SecretFile,
     Start,
     UsesService,
@@ -69,6 +70,7 @@ WAKE = Method(_MACHINE, "Wake", machine_pb2.WakeRequest, cluster_pb2.Wanted)
 CAPTURE = Method(_MACHINE, "Capture", machine_pb2.CaptureRequest, model_pb2.Point)
 MOVE = Method(_MACHINE, "Move", machine_pb2.MoveRequest, cluster_pb2.Placed)
 BACK = Method(_MACHINE, "Back", machine_pb2.BackRequest, cluster_pb2.Placed)
+REWIND = Method(_MACHINE, "Rewind", machine_pb2.RewindRequest, machine_pb2.RewindAnswer)
 RESIZE = Method(_MACHINE, "Resize", machine_pb2.ResizeRequest, cluster_pb2.Placed)
 PLUG = Method(_MACHINE, "Plug", machine_pb2.PlugRequest, cluster_pb2.Placed)
 UNPLUG = Method(_MACHINE, "Unplug", machine_pb2.UnplugRequest, cluster_pb2.Placed)
@@ -740,6 +742,17 @@ class AsyncMachines:
         if silent is not None:
             request.silent = _given.flag("silent", silent)
         return placed_of(await self._wire.unary(BACK, request))
+
+    async def rewind(self, machine: MachineRef, point: _point.PointRef | None = None) -> Rewound:
+        """Puts a running machine back to its latest point where it runs: the same machine, at the same addresses, with
+        the memory, processors and devices it had then. `point`, when given, must be its latest. Every session open to
+        it (a command, its logs, its console, a tunnel) ends with an error, and is to be opened again. Refused
+        (CannotRewind, with why) when one of its disks was written since or another point was taken since: the machine
+        then runs on as it was, unless `why` says otherwise."""
+        request = machine_pb2.RewindRequest(machine=ref(machine, "machine"))
+        if point is not None:
+            request.point = ref(point, "point")
+        return decode(Rewound, await self._wire.unary(REWIND, request))
 
     async def moving(self, machine: MachineRef) -> AsyncStream[MoveProgress]:
         """How the move of a machine goes, as the worker it is leaving tells it: where it stands now, then again at each

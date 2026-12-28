@@ -93,6 +93,28 @@ test("machines: listed, pausing and resuming, restarting, watched, egress by rul
   expect(await client.machine.moving(machine)[Symbol.asyncIterator]().next().then(() => undefined, (error: VirtaxError) => error.failure)).toEqual({ class: "conflict", code: "not-moving", machine: machine.id, message: "the machine is not moving" });
 });
 
+test("machines: put back to their latest point where they run, and to no other", async () => {
+  const machine = await aMachine("rewound");
+  const refused = (caught: Promise<unknown>) => caught.then(() => undefined, (error: VirtaxError) => error.failure);
+  expect(await refused(client.machine.rewind(machine))).toMatchObject({ class: "conflict", code: "cannot-rewind", machine: machine.id });
+  const first = await client.machine.capture(machine);
+  expect(await client.machine.rewind(machine)).toEqual({ point: first.id, pages: 512, heldStill: 2.35 });
+  const second = await client.machine.capture(machine);
+  expect(await client.machine.rewind(machine)).toEqual({ point: second.id, pages: 512, heldStill: 2.35 });
+  expect((await client.machine.rewind(machine, second)).point).toBe(second.id);
+  expect((await client.machine.rewind(machine.id, second.id)).point).toBe(second.id);
+  const why = `its latest point is ${second.id}, and it goes back to no other`;
+  expect(await refused(client.machine.rewind(machine, first))).toEqual({
+    class: "conflict",
+    code: "cannot-rewind",
+    machine: machine.id,
+    why,
+    message: `the machine is not put back to its latest point: ${why}`,
+  });
+  await client.machine.pause(machine);
+  expect(await refused(client.machine.rewind(machine))).toMatchObject({ class: "conflict", code: "wrong-phase", phase: "paused" });
+});
+
 test("points: listed, described, removed", async () => {
   const machine = await aMachine();
   const point = await client.machine.capture(machine, { name: "p" });

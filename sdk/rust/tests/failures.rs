@@ -590,6 +590,22 @@ fn table() -> Vec<Sent> {
         },
         Sent {
             code: Code::FailedPrecondition,
+            sentence: "the machine is not put back to its latest point",
+            name: "virtax.machine.CannotRewind",
+            detail: model::CannotRewind {
+                machine: "mch_1".into(),
+                why: "its disk boot was written since".into(),
+            }
+            .encode_to_vec(),
+            shown: &["machine mch_1", "why its disk boot was written since"],
+            class: Class::Conflict,
+            is: |e| {
+                matches!(e, Error::Conflict(Conflict::CannotRewind { machine, why })
+                    if machine.as_str() == "mch_1" && why == "its disk boot was written since")
+            },
+        },
+        Sent {
+            code: Code::FailedPrecondition,
             sentence: "the devices do not line up with the point the machine is to start from",
             name: "virtax.machine.Mismatch",
             detail: model::Mismatch {

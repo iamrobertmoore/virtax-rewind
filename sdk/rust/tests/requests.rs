@@ -287,6 +287,25 @@ async fn a_machines_operations_send_what_they_were_given() {
         Some("before the upgrade")
     );
 
+    let rewound = web.rewind().await.unwrap();
+    assert_eq!(
+        (rewound.point.as_str(), rewound.pages, rewound.held_still),
+        ("pnt_1", 512, Duration::from_micros(2350))
+    );
+    assert_eq!(
+        web.rewind().to("pnt_2").await.unwrap().point.as_str(),
+        "pnt_2"
+    );
+    let [latest, named] = fake
+        .asked::<m::RewindRequest>("Machine.Rewind")
+        .try_into()
+        .unwrap();
+    assert_eq!((latest.machine.as_str(), latest.point), ("mch_1", None));
+    assert_eq!(
+        (named.machine.as_str(), named.point.as_deref()),
+        ("mch_1", Some("pnt_2"))
+    );
+
     web.update()
         .labels([("tier", "db")])
         .tags(Vec::<String>::new())
