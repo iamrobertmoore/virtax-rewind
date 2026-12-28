@@ -67,6 +67,9 @@ struct State {
 struct Telling<'a> {
     files: &'a [virtax_init_proto::init::File],
     earlier: &'a [virtax_init_proto::init::File],
+    /// Whether what the machine writes under / is kept in its memory; heard
+    /// at its first begin alone, which makes its root.
+    in_memory: bool,
 }
 
 struct Changed {
@@ -182,7 +185,7 @@ impl Changed {
         }
         let devices = Devices::open()?;
         if !self.dropped {
-            disks::drop_into_image(&devices)?;
+            disks::drop_into_image(&devices, told.in_memory)?;
             self.dropped = true;
         }
         crate::hostname::write(Path::new("/"), host, before)?;
@@ -1438,6 +1441,7 @@ impl Machine {
             .cloned()
             .collect();
         let files = request.files.clone();
+        let in_memory = disks::root_in_memory(&request.env);
         let nets = request.nets.clone();
         let host = crate::hostname::chosen(request.name.as_deref(), &request.machine).to_owned();
         let changed = tokio::task::spawn_blocking(move || {
@@ -1459,6 +1463,7 @@ impl Machine {
                 Telling {
                     files: &files,
                     earlier: &earlier,
+                    in_memory,
                 },
                 &nets,
                 &host,

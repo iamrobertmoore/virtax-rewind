@@ -277,6 +277,7 @@ fn inside_make_given_up() {
             Telling {
                 files: &files,
                 earlier: &[],
+                in_memory: false,
             },
             &nets,
             "virtax-older",
@@ -297,6 +298,7 @@ fn inside_make_given_up() {
         Telling {
             files: &files,
             earlier: &[],
+            in_memory: false,
         },
         &nets,
         "virtax-never",

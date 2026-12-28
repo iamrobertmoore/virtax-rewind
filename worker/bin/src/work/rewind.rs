@@ -253,7 +253,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         let refusal = match written {
             Ok(None) => None,
             Ok(Some(volume)) => Some(format!(
-                "its disk {volume} was written since, and is not put back: give it a read-only root"
+                "its disk {volume} was written since, and no disk is put back: a machine made with VIRTAX_ROOT=memory writes none under /"
             )),
             Err(status) => Some(format!(
                 "its storage server does not say whether its disks were written: {}",

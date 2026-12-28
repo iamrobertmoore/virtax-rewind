@@ -50,6 +50,23 @@ impl Context {
         Ok(self)
     }
 
+    /// Sets `key` to the open file `value`.
+    pub fn file(&self, key: &str, value: BorrowedFd<'_>) -> io::Result<&Self> {
+        let key = text(key)?;
+        // SAFETY: FSCONFIG_SET_FD takes a C string key, no value, and an open descriptor.
+        done(unsafe {
+            libc::syscall(
+                libc::SYS_fsconfig,
+                self.0.as_raw_fd(),
+                libc::FSCONFIG_SET_FD,
+                key.as_ptr(),
+                std::ptr::null::<c_void>(),
+                value.as_raw_fd(),
+            )
+        })?;
+        Ok(self)
+    }
+
     pub fn flag(&self, key: &str) -> io::Result<&Self> {
         let key = text(key)?;
         // SAFETY: FSCONFIG_SET_FLAG takes a C string key and no value.

@@ -89,7 +89,7 @@ fn kind(dev: BorrowedFd<'_>, device: &str) -> io::Result<Kind> {
 }
 
 fn fresh(device: &str, dev: BorrowedFd<'_>, kind: Kind) -> io::Result<OwnedFd> {
-    match by_path(device, kind) {
+    match by_path(device, kind, &[]) {
         Ok(mounted) => Ok(mounted),
         Err(error) => {
             tracing::warn!(device, %error, "cannot mount the disk by its path; mounting it by its name");
@@ -109,7 +109,7 @@ fn done(result: libc::c_int) -> io::Result<()> {
 /// disk is mounted from as a path it can open. The machine's own /dev may not
 /// be there yet, so it is mounted from a thread whose root is a small tree of
 /// its own with the devices at /dev.
-fn by_path(device: &str, kind: Kind) -> io::Result<OwnedFd> {
+fn by_path(device: &str, kind: Kind, flags: &[&str]) -> io::Result<OwnedFd> {
     let source = format!("/dev/{device}");
     apart(|| {
         let root = mount::detached("tmpfs")?;
@@ -123,6 +123,9 @@ fn by_path(device: &str, kind: Kind) -> io::Result<OwnedFd> {
         done(unsafe { libc::chroot(c".".as_ptr()) })?;
         let context = mount::Context::open(kind.name())?;
         context.set("source", &source)?;
+        for flag in flags {
+            context.flag(flag)?;
+        }
         context.mount(0)
     })
 }
@@ -308,6 +311,9 @@ impl Devices {
             return Ok(None);
         };
         let root = File::open(at)?;
+        if overlaid(&root)? {
+            return Ok(None);
+        }
         if root.metadata()?.dev() != device.metadata()?.rdev() {
             return Err(other(format!(
                 "{} does not hold the disk's file system",
@@ -320,6 +326,16 @@ impl Devices {
         }
         Ok(Some((from, to)))
     }
+}
+
+/// Whether `root` is of an overlay: the boot disk under it is only read, and
+/// never grown.
+fn overlaid(root: &File) -> io::Result<bool> {
+    // SAFETY: a zeroed statfs is a valid one to be written over.
+    let mut seen: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: fstatfs writes into a statfs that lives across the call.
+    done(unsafe { libc::fstatfs(root.as_raw_fd(), &raw mut seen) })?;
+    Ok(seen.f_type == libc::OVERLAYFS_SUPER_MAGIC)
 }
 
 pub struct Mounted {
@@ -461,8 +477,54 @@ fn system(source: &CStr, at: &str, kind: &CStr, flags: libc::c_ulong, data: &CSt
     }
 }
 
-pub fn drop_into_image(devices: &Devices) -> io::Result<()> {
-    let (boot, disk) = devices.mount(BOOT)?;
+/// The machine's variable that keeps what it writes under / in its memory,
+/// where it is given [`IN_MEMORY`].
+pub const ROOT: &str = "VIRTAX_ROOT";
+const IN_MEMORY: &[u8] = b"memory";
+
+/// Whether a machine told `env` keeps what it writes under / in its memory.
+pub fn root_in_memory(env: &std::collections::HashMap<String, Vec<u8>>) -> bool {
+    env.get(ROOT).is_some_and(|root| root == IN_MEMORY)
+}
+
+/// The boot disk's file system, read alone, under an overlay whose upper
+/// layer is in the machine's memory: what the machine writes under / goes
+/// where its memory goes, to a point and back from one, and nothing of it to
+/// the disk. Only the journal of a disk that was not let go cleanly is
+/// replayed, here, before the machine has a point.
+///
+/// Its layers are given by descriptor: each is a detached mount, which no
+/// path reaches.
+fn over_the_boot_disk(devices: &Devices) -> io::Result<OwnedFd> {
+    let device = devices.device(BOOT)?;
+    let kind = kind(devices.dev.as_fd(), &device)?;
+    let disk = by_path(&device, kind, &["ro"])?;
+    let memory = mount::detached("tmpfs")?;
+    let layer = |name: &CStr| {
+        // SAFETY: mkdirat with an open directory and a C string.
+        done(unsafe { libc::mkdirat(memory.as_raw_fd(), name.as_ptr(), 0o755) })?;
+        mount::open_at(memory.as_fd(), name, libc::O_RDONLY | libc::O_DIRECTORY)
+    };
+    let (upper, work) = (layer(c"upper")?, layer(c"work")?);
+    let lower = mount::open_at(disk.as_fd(), c".", libc::O_RDONLY | libc::O_DIRECTORY)?;
+    let over = mount::Context::open("overlay")?;
+    over.set("source", "virtax-root")?
+        .file("lowerdir+", lower.as_fd())?
+        .file("upperdir", upper.as_fd())?
+        .file("workdir", work.as_fd())?;
+    over.mount(0)
+}
+
+/// Makes the boot disk the machine's root; with `in_memory`, under what the
+/// machine writes, which its memory keeps.
+pub fn drop_into_image(devices: &Devices, in_memory: bool) -> io::Result<()> {
+    let (boot, disk) = match in_memory {
+        true => (over_the_boot_disk(devices)?, None),
+        false => {
+            let (boot, disk) = devices.mount(BOOT)?;
+            (boot, Some(disk))
+        }
+    };
     let assets = mount::clone_tree(c"/")?;
     mount::attach(boot.as_fd(), c"/")?;
     // SAFETY: fchdir to the boot disk's mount, then chroot into it.
@@ -474,7 +536,9 @@ pub fn drop_into_image(devices: &Devices) -> io::Result<()> {
             return Err(io::Error::last_os_error());
         }
     }
-    devices.grow(&disk, Path::new("/"));
+    if let Some(disk) = disk {
+        devices.grow(&disk, Path::new("/"));
+    }
     let nosuid = libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC;
     system(c"proc", "/proc", c"proc", 0, c"");
     system(c"sysfs", "/sys", c"sysfs", 0, c"");
@@ -794,6 +858,15 @@ pub fn turn(off: Off) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_root_is_kept_in_memory_only_where_the_machine_says_so() {
+        let told = |root: &str| root_in_memory(&[(ROOT.to_owned(), root.into())].into());
+        assert!(told("memory"));
+        assert!(!told("disk"));
+        assert!(!told(""));
+        assert!(!root_in_memory(&std::collections::HashMap::new()));
+    }
 
     #[test]
     fn a_mount_is_there_by_its_unique_id_and_one_never_made_is_not() {
