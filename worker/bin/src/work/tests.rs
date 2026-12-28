@@ -1053,6 +1053,8 @@ struct Held {
     why_ended: Option<String>,
     /// The rewinds it was ordered, each with the state and how.
     rewinds: Vec<(Vec<u8>, i32)>,
+    /// The layers the last of them was to undo.
+    rewound_own: Vec<String>,
     /// What it answers a rewind with, when not that it made it.
     refuses_rewind: Option<Status>,
 }
@@ -1788,6 +1790,7 @@ impl Vmm for FakeVmm {
             "a machine is put back only while it is held"
         );
         held.rewinds.push((request.state, request.undo));
+        held.rewound_own = request.own;
         if let Some(refused) = held.refuses_rewind.clone() {
             return Err(refused);
         }

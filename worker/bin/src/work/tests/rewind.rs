@@ -1,14 +1,20 @@
 //! A machine put back to its latest point where it runs: what the worker asks
 //! of the vmm and the storage server, and what it refuses.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::*;
 use crate::peers::{Asks, NotRewound, Rewound};
 
 /// A storage server that says whether the disks it is asked of were written.
 #[derive(Clone, Default)]
-struct Disks(Arc<AtomicBool>);
+struct Disks {
+    written: Arc<AtomicBool>,
+    /// How many times they were frozen again.
+    frozen: Arc<AtomicUsize>,
+    /// It takes the question and never answers.
+    silent: Arc<AtomicBool>,
+}
 
 #[tonic::async_trait]
 impl virtax_storage::storage_server::Storage for Disks {
@@ -16,6 +22,10 @@ impl virtax_storage::storage_server::Storage for Disks {
         &self,
         request: Request<virtax_storage::WrittenRequest>,
     ) -> Result<Response<virtax_storage::WrittenAnswer>, Status> {
+        if self.silent.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
+        let frozen = self.frozen.load(Ordering::SeqCst);
         Ok(Response::new(virtax_storage::WrittenAnswer {
             volumes: request
                 .into_inner()
@@ -23,9 +33,9 @@ impl virtax_storage::storage_server::Storage for Disks {
                 .into_iter()
                 .map(|volume| virtax_storage::written_answer::Volume {
                     volume,
-                    live: "live".into(),
+                    live: format!("live{frozen}"),
                     top: "top".into(),
-                    written: self.0.load(Ordering::SeqCst),
+                    written: self.written.load(Ordering::SeqCst),
                 })
                 .collect(),
         }))
@@ -275,7 +285,7 @@ async fn a_machine_whose_disk_was_written_runs_on_as_it_was() {
     let bed = Bed::running().await;
     bed.capture("p").await;
     bed.rewind(None).await.unwrap();
-    bed.disks.0.store(true, Ordering::SeqCst);
+    bed.disks.written.store(true, Ordering::SeqCst);
     let refused = why(bed.rewind(None).await);
     assert!(refused.contains("m.root was written since"), "{refused}");
     assert!(bed.runs());
@@ -337,4 +347,74 @@ async fn a_machine_put_back_in_part_never_runs_on() {
             held.refuses_rewind.is_some() && held.ran
         });
     assert!(!ran, "what was put back in part does not run");
+}
+
+/// A disk frozen again since has nothing written to its newest layer, and yet
+/// is not what it was at the point.
+#[tokio::test]
+async fn a_machine_whose_disk_was_frozen_again_runs_on_as_it_was() {
+    let bed = Bed::running().await;
+    bed.capture("p").await;
+    bed.rewind(None).await.unwrap();
+    bed.disks.frozen.fetch_add(1, Ordering::SeqCst);
+    let refused = why(bed.rewind(None).await);
+    assert!(refused.contains("m.root was frozen again"), "{refused}");
+    assert!(bed.runs());
+    assert_eq!(bed.vmm(|held| held.rewinds.len()), 1);
+}
+
+/// A storage server that does not answer holds no machine still for good.
+#[tokio::test]
+async fn a_machine_whose_storage_server_is_silent_runs_on() {
+    let bed = Bed::running().await;
+    bed.capture("p").await;
+    bed.rewind(None).await.unwrap();
+    bed.disks.silent.store(true, Ordering::SeqCst);
+    let refused = why(bed.rewind(None).await);
+    assert!(refused.contains("did not answer in time"), "{refused}");
+    assert!(bed.runs());
+}
+
+/// The vmm is told the layers the point's freeze put on top, and no others
+/// are undone.
+#[tokio::test]
+async fn the_layers_to_undo_are_named() {
+    let bed = Bed::running().await;
+    bed.capture("p").await;
+    bed.rewind(None).await.unwrap();
+    let first = bed.vmm(|held| held.rewound_own.clone());
+    assert!(!first.is_empty());
+    bed.capture("q").await;
+    bed.rewind(None).await.unwrap();
+    let second = bed.vmm(|held| held.rewound_own.clone());
+    assert_eq!(first.len(), second.len());
+    assert!(first.iter().all(|own| !second.contains(own)));
+}
+
+/// A machine that was put back and does not run on yet is said to be put
+/// back; it runs on once it can, and goes back again.
+#[tokio::test]
+async fn a_machine_put_back_that_does_not_run_on_yet_is_said_to_be_put_back() {
+    let bed = Bed::running().await;
+    bed.capture("p").await;
+    bed.rewind(None).await.unwrap();
+    let refusing = &bed.processes.starts.refusing_resume;
+    refusing.store(true, Ordering::SeqCst);
+    let said = why(bed.rewind(None).await);
+    assert!(
+        said.contains("was put back to its point p all the same"),
+        "{said}"
+    );
+    assert!(!bed.runs());
+    refusing.store(false, Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while !bed.runs() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("it is resumed once it can be");
+    want(&bed.local, phase_of("m", Phase::Running)).await;
+    bed.rewind(None).await.unwrap();
+    assert_eq!(bed.vmm(|held| held.rewinds.len()), 3);
 }

@@ -12,7 +12,7 @@ pub mod virtio;
 
 use std::fs::OpenOptions;
 use std::sync::{Arc, Mutex};
-use virtax_host_module::{Revert, Reverted};
+use virtax_host_module::{MemoryLayerName, Revert, Reverted};
 
 use anyhow::Context;
 use kvm_ioctls::{Kvm, VmFd};
@@ -29,6 +29,7 @@ use bus::{Bus, lock};
 use hotplug::{Ejected, Hotplug};
 use interrupts::Routes;
 pub use memory::Backing;
+use memory::NotUndone;
 use processors::{Presence, Removed};
 use vcpu::{Buses, Gate, Processors, Wanted};
 use virtio::mem::{BLOCK, Mem, Plugged};
@@ -2048,17 +2049,39 @@ impl Vm {
 
     /// Puts this machine, held still, back to `state`, one it had since the
     /// memory below its own layer was last frozen: in place, by undoing only
-    /// what it wrote since, as `revert` says. Its processors, its devices and its memory are
-    /// then what they were; it stays held, and its resume starts its devices
-    /// from there. The storage under its disks is not touched: that they were
+    /// what it wrote since, as `revert` says, which is in the layers `own` and
+    /// no others. Its processors, its devices and its memory are then what
+    /// they were; it stays held, and its resume starts its devices from
+    /// there. The storage under its disks is not touched: that they were
     /// not written since is the caller's to know.
-    pub fn rewind(&self, state: &saved::State, revert: Revert) -> Result<Rewound, NotRewound> {
+    pub fn rewind(
+        &self,
+        state: &saved::State,
+        own: &[MemoryLayerName],
+        revert: Revert,
+    ) -> Result<Rewound, NotRewound> {
         self.rewinds(state).map_err(NotRewound::Refused)?;
         let mut steps: Taken = Vec::new();
         lock(&self.root)
             .quiesce_timed(&mut steps)
             .map_err(NotRewound::Refused)?;
-        match self.put_back(state, revert, &mut steps) {
+        // The memory first: a device whose place in its ring the state does
+        // not have reads it there.
+        #[cfg(feature = "testing")]
+        let kept = testing::keep_a_page(&self.maker.guest);
+        let started = std::time::Instant::now();
+        let put_back = match self.giver.rewind(own, revert) {
+            Ok(pages) => {
+                #[cfg(feature = "testing")]
+                testing::put_the_page_back(&self.maker.guest, kept);
+                steps.push(("memory".to_owned(), started.elapsed().as_micros()));
+                self.put_back(state, &mut steps).map(|()| pages)
+            }
+            // Its devices, which are quiet, go on from where they are.
+            Err(NotUndone::Unchanged(why)) => return Err(NotRewound::Refused(why)),
+            Err(NotUndone::InPart(why)) => Err(why),
+        };
+        match put_back {
             Ok(pages) => {
                 self.rewound
                     .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -2071,12 +2094,8 @@ impl Vm {
         }
     }
 
-    fn put_back(
-        &self,
-        state: &saved::State,
-        revert: Revert,
-        steps: &mut Taken,
-    ) -> anyhow::Result<Reverted> {
+    /// All of a machine but its memory, which is as it was at `state`.
+    fn put_back(&self, state: &saved::State, steps: &mut Taken) -> anyhow::Result<()> {
         let mut last = std::time::Instant::now();
         let mut mark = |step: &str| {
             steps.push((step.to_owned(), last.elapsed().as_micros()));
@@ -2090,14 +2109,6 @@ impl Vm {
             .chips
             .as_ref()
             .context("the state has no interrupt controllers")?;
-        // The memory first: a device whose place in its ring the state does
-        // not have reads it there.
-        #[cfg(feature = "testing")]
-        let kept = testing::keep_a_page(&self.maker.guest);
-        let pages = self.giver.rewind(revert)?;
-        #[cfg(feature = "testing")]
-        testing::put_the_page_back(&self.maker.guest, kept);
-        mark("memory");
         let ending = {
             let mut root = lock(&self.root);
             #[cfg(feature = "testing")]
@@ -2138,6 +2149,14 @@ impl Vm {
                     .with_context(|| format!("the machine has no processor {id}"))?;
                 #[cfg(feature = "testing")]
                 let saved = &testing::a_register_as_it_is(saved, vcpu, &self.host)?;
+                #[cfg(feature = "testing")]
+                let forgets = !testing::keep_translations();
+                #[cfg(not(feature = "testing"))]
+                let forgets = true;
+                if forgets {
+                    arch::forget_translations(vcpu, saved)
+                        .with_context(|| format!("processor {id}"))?;
+                }
                 arch::rewind_processor(vcpu, saved).with_context(|| format!("processor {id}"))?;
                 ours.push(vcpu);
             }
@@ -2151,7 +2170,7 @@ impl Vm {
             *lock(&self.still) = Some(still);
         }
         mark("processors");
-        Ok(pages)
+        Ok(())
     }
 
     pub fn save(&self) -> anyhow::Result<saved::State> {
@@ -2162,6 +2181,10 @@ impl Vm {
     /// step took: the pause before it, each device, each processor, the
     /// interrupt controllers.
     pub fn save_timed(&self) -> anyhow::Result<(saved::State, Taken)> {
+        anyhow::ensure!(
+            !self.torn.load(std::sync::atomic::Ordering::SeqCst),
+            "a rewind of the machine failed partway, and what it left is no state it ever had"
+        );
         let mut steps: Taken = vec![(
             String::from("pause"),
             u128::from(self.paused_us.load(std::sync::atomic::Ordering::Relaxed)),
@@ -2328,6 +2351,9 @@ pub mod testing {
         Register = 2,
         /// The first running device keeps its place in one of its queues.
         Queue = 3,
+        /// Every processor keeps the translations it knows of page tables
+        /// that are put back under it.
+        Translations = 4,
     }
 
     static LEFT: AtomicU8 = AtomicU8::new(0);
@@ -2349,6 +2375,12 @@ pub mod testing {
 
     fn left(undone: Undone) -> bool {
         LEFT.load(Ordering::SeqCst) == undone as u8
+    }
+
+    pub(super) fn keep_translations() -> bool {
+        let left = left(Undone::Translations);
+        PLANTED.fetch_or(left, Ordering::SeqCst);
+        left
     }
 
     pub(super) fn keep_a_page(memory: &GuestMemoryMmap) -> Option<Vec<u8>> {

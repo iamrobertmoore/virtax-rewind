@@ -6,7 +6,7 @@ use anyhow::Context;
 use kvm_bindings::kvm_userspace_memory_region;
 use kvm_ioctls::VmFd;
 use vhost::VhostUserMemoryRegionInfo;
-use virtax_host_module::{Memory, MemoryName, Revert, Reverted};
+use virtax_host_module::{Memory, MemoryLayerName, MemoryName, Revert, RevertFailure, Reverted};
 use vm_memory::mmap::MmapRegion;
 use vm_memory::{
     FileOffset, GuestAddress, GuestMemoryBackend, GuestMemoryMmap, GuestMemoryRegion,
@@ -48,6 +48,17 @@ pub fn plain(size: u64) -> anyhow::Result<File> {
 
 const PAGE: u64 = 4096;
 
+/// Why what a machine wrote was not undone.
+#[derive(Debug, thiserror::Error)]
+pub enum NotUndone {
+    /// None of it was: its memory is as it left it.
+    #[error("{0:#}")]
+    Unchanged(anyhow::Error),
+    /// Some of it may have been.
+    #[error("{0:#}")]
+    InPart(anyhow::Error),
+}
+
 pub enum Giver {
     Punch(Arc<File>),
     Release(Arc<Memory>),
@@ -78,22 +89,46 @@ impl Giver {
 
     /// Undoes every page the machine wrote since the layer below its own was
     /// frozen, so that its memory is what it was then: how many pages were
-    /// given up and how many copied over. A host module from before it had a
-    /// call for this gives them all up, looking at every page there is.
-    pub fn rewind(&self, revert: Revert) -> anyhow::Result<Reverted> {
-        self.rewinds()?;
+    /// given up and how many copied over. `own` names the layer that is on
+    /// top of each region since that freeze; the host module undoes nothing in
+    /// another. One from before it had a call for this gives all pages up,
+    /// looking at every one there is.
+    pub fn rewind(&self, own: &[MemoryLayerName], revert: Revert) -> Result<Reverted, NotUndone> {
+        self.rewinds().map_err(NotUndone::Unchanged)?;
         let Self::Release(memory) = self else {
             return Ok(Reverted::default());
         };
-        match memory.revert(None, revert) {
-            Ok(reverted) => Ok(reverted?),
+        let mut all = Reverted::default();
+        for (at, layer) in own.iter().enumerate() {
+            let undone = Self::undo(memory, layer, revert).map_err(|error| match at {
+                0 => error,
+                _ => NotUndone::InPart(error.into()),
+            })?;
+            all.dropped += undone.dropped;
+            all.copied += undone.copied;
+        }
+        Ok(all)
+    }
+
+    fn undo(memory: &Memory, own: &MemoryLayerName, revert: Revert) -> Result<Reverted, NotUndone> {
+        match memory.revert(Some(own), revert) {
+            Ok(Ok(reverted)) => Ok(reverted),
+            Ok(Err(not @ RevertFailure::NoSuchLayer(_))) => Err(NotUndone::Unchanged(
+                anyhow::Error::new(not)
+                    .context("its memory was frozen again since, or is another's"),
+            )),
+            Ok(Err(not)) => Err(NotUndone::InPart(not.into())),
             Err(error) if error.raw_os_error() == Some(libc::ENOTTY) => Ok(Reverted {
                 dropped: memory
                     .release(0, memory.size().0 / PAGE)
-                    .context("the host module cannot give up what the machine wrote")?,
+                    .context("the host module cannot give up what the machine wrote")
+                    .map_err(NotUndone::InPart)?,
                 copied: 0,
             }),
-            Err(error) => Err(error).context("the host module cannot undo what the machine wrote"),
+            Err(error) => Err(NotUndone::InPart(
+                anyhow::Error::new(error)
+                    .context("the host module cannot undo what the machine wrote"),
+            )),
         }
     }
 

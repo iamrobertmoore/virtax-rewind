@@ -10,7 +10,7 @@ use tokio_stream::wrappers::{BroadcastStream, WatchStream};
 use tokio_stream::{Stream, StreamExt};
 use tokio_util::sync::CancellationToken;
 use tonic::{Code, Request, Response, Status, Streaming};
-use virtax_host_module::Revert;
+use virtax_host_module::{MemoryLayerName, Revert};
 use virtax_machine::{
     Bytes, CannotSave, CannotStart, Machine, Most, NoBootBlock, OverMost, Phase, WrongPhase,
 };
@@ -1580,11 +1580,22 @@ impl vmm_server::Vmm for Orders {
                     state.assets
                 )));
             }
+            let own = request
+                .own
+                .iter()
+                .map(|own| MemoryLayerName::try_from(own.clone()))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| not_rewound(format!("no memory layer has the name: {error}")))?;
+            if own.is_empty() {
+                return Err(not_rewound(
+                    "the layers its memory writes to are not named".to_owned(),
+                ));
+            }
             let decoded = started.elapsed().as_micros();
             let Some(vm) = &held.vm else {
                 return Err(wrong_phase(held.phase));
             };
-            let rewound = vm.rewind(&state, revert).map_err(|not| match not {
+            let rewound = vm.rewind(&state, &own, revert).map_err(|not| match not {
                 NotRewound::Refused(why) => not_rewound(format!("{why:#}")),
                 NotRewound::Torn(why) => torn(format!("{why:#}")),
             })?;

@@ -241,6 +241,10 @@ impl Still {
     }
 }
 
+pub fn forget_translations(_vcpu: &VcpuFd, _saved: &saved::Processor) -> anyhow::Result<()> {
+    anyhow::bail!("an arm64 machine is not rewound where it is yet")
+}
+
 pub fn rewind_processor(_vcpu: &VcpuFd, _saved: &saved::Processor) -> anyhow::Result<()> {
     anyhow::bail!("an arm64 machine is not rewound where it is yet")
 }

@@ -227,6 +227,9 @@ message RewindRequest {
   }
   bytes state = 1;
   Undo undo = 2;
+  // The own layer of each region of the machine's memory, which the state's
+  // freeze put on top: the host module undoes what is in these and no other.
+  repeated string own = 3;
 }
 
 message Rewound {

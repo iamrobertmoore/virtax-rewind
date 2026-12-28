@@ -28,7 +28,7 @@ use virtax_vmm::fitting::{self, Fittings, Largest, Tap, TapName};
 use virtax_vmm::proto::saved;
 use virtax_vmm::storage::Storage;
 use virtax_vmm::vm::testing::{Undone, leave, planted};
-use virtax_vmm::vm::{Backing, Beginning, Ending, Setup, Vm};
+use virtax_vmm::vm::{Backing, Beginning, Ending, NotRewound, Setup, Vm};
 use vm_memory::{GuestAddress, GuestMemoryBackend, GuestMemoryRegion};
 
 const UP: &str = "virtax-guest: up";
@@ -270,7 +270,10 @@ const SIZE_MIB: usize = 1024;
 
 impl Bed {
     async fn make() -> Self {
-        let cpus = number("VIRTAX_TRY_CPUS", 2);
+        Self::of(number("VIRTAX_TRY_CPUS", 2)).await
+    }
+
+    async fn of(cpus: usize) -> Self {
         let size = (number("VIRTAX_TRY_MEMORY_MIB", SIZE_MIB) as u64) << 20;
         let tap = wanted("VIRTAX_TRY_TAP");
         let directory = tempfile::tempdir().expect("a directory");
@@ -429,14 +432,17 @@ struct Point {
     state: saved::State,
     memory: Vec<(GuestAddress, Vec<u8>)>,
     layer: MemoryLayerName,
+    /// The layer the machine writes to since.
+    own: [MemoryLayerName; 1],
 }
 
 /// Takes a point of the machine, held; it stays held.
 fn point(bed: &Bed, vm: &Vm, region: &Region) -> Point {
     let state = vm.save().expect("the state is taken");
+    let own = layer(&format!("{}.next", region.chain.own));
     let frozen = bed
         .control
-        .freeze(&region.name, &layer(&format!("{}.next", region.chain.own)))
+        .freeze(&region.name, &own)
         .expect("the module answers freeze")
         .expect("the region is frozen");
     drop(frozen);
@@ -457,6 +463,7 @@ fn point(bed: &Bed, vm: &Vm, region: &Region) -> Point {
         state,
         memory,
         layer: region.chain.own.clone(),
+        own: [own],
     }
 }
 
@@ -772,7 +779,7 @@ async fn a_machine_put_back_in_place_is_what_it_was() {
         }
         let pausing = started.elapsed().as_micros();
         let rewound = vm
-            .rewind(&point.state, how())
+            .rewind(&point.state, &point.own, how())
             .expect("the machine is put back");
         let held = started.elapsed().as_micros();
 
@@ -871,7 +878,7 @@ async fn what_a_rewind_leaves_undone_is_always_found() {
             }
             let page = wrote[(round * 7919 + 1) % wrote.len()];
             leave(undone, page);
-            vm.rewind(&point.state, how())
+            vm.rewind(&point.state, &point.own, how())
                 .expect("the machine is put back");
             assert!(planted(), "{undone:?} was left undone");
             leave(Undone::Nothing, 0);
@@ -887,14 +894,14 @@ async fn what_a_rewind_leaves_undone_is_always_found() {
                 Undone::Queue => {
                     pages.is_empty() && fields.iter().any(|field| field.contains(": queue "))
                 }
-                Undone::Nothing => false,
+                Undone::Nothing | Undone::Translations => false,
             };
             if !caught {
                 println!("virtax-try: {undone:?} NOT FOUND: pages {pages:x?}, fields {fields:?}");
             }
             *found.entry(format!("{undone:?}")).or_insert(0) += usize::from(caught);
             // Put back whole before it runs on.
-            vm.rewind(&point.state, how())
+            vm.rewind(&point.state, &point.own, how())
                 .expect("the machine is put back");
             assert_eq!(
                 tokio::task::block_in_place(|| pages_other(&vm, &point)),
@@ -911,6 +918,142 @@ async fn what_a_rewind_leaves_undone_is_always_found() {
     assert!(found.values().all(|found| *found == rounds));
     tokio::task::block_in_place(|| drop(vm));
     bed.control.remove(&region.name).unwrap().unwrap();
+}
+
+/// The layer a rewind undoes is named: with another's name nothing of the
+/// machine is touched, and it runs on as it was. One whose rewind failed once
+/// its memory was put back is no machine it ever was: it never runs on, and no
+/// state of it is taken.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "boots a machine: needs root, KVM, the host module, VIRTAX_TRY_KERNEL, VIRTAX_TRY_ROOT and VIRTAX_TRY_TAP (10.99.0.1/24)"]
+async fn a_machine_is_put_back_by_its_own_layer_and_whole_or_never_runs_on() {
+    virtax_program::logs();
+    let bed = Bed::make().await;
+    let (vm, console, region) = bed.booted().await;
+    let _ = vm.pause();
+    let point = tokio::task::block_in_place(|| point(&bed, &vm, &region));
+    vm.resume().expect("the machine runs on");
+    console
+        .answer(&vm, "since", "echo since >/tmp/since; cat /tmp/since")
+        .await;
+
+    let _ = vm.pause();
+    let others = [layer("another.next")];
+    for own in [&others[..], &[point.layer.clone()][..]] {
+        let refused = vm.rewind(&point.state, own, how());
+        assert!(
+            matches!(refused, Err(NotRewound::Refused(_))),
+            "{refused:?}"
+        );
+    }
+    vm.resume().expect("the machine runs on");
+    assert_eq!(
+        console.answer(&vm, "still", "cat /tmp/since").await,
+        "since"
+    );
+
+    let _ = vm.pause();
+    let mut state = point.state.clone();
+    // The last byte of CR4, of which every bit is reserved.
+    state.processors[0].sregs[255] = 0xff;
+    let torn = vm.rewind(&state, &point.own, how());
+    assert!(matches!(torn, Err(NotRewound::Torn(_))), "{torn:?}");
+    assert!(vm.resume().is_err());
+    assert!(vm.save().is_err());
+    let again = vm.rewind(&point.state, &point.own, how());
+    assert!(matches!(again, Err(NotRewound::Refused(_))), "{again:?}");
+    tokio::task::block_in_place(|| drop(vm));
+}
+
+/// A program that maps the same addresses anew all the time reads what its own
+/// memory says is mapped after every rewind: no processor goes on with a
+/// translation from after the point. Nothing in memory or in a processor's
+/// state shows one, and it is seldom there to see: KVM forgets them all when a
+/// processor runs on another of the host's than it last did. So a machine of
+/// one processor stays on one of the host's here, and the same rewinds are
+/// made with them left as they are, which the program must find.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "boots a machine: needs root, KVM, the host module, cc, VIRTAX_TRY_KERNEL, VIRTAX_TRY_ROOT and VIRTAX_TRY_TAP (10.99.0.1/24)"]
+async fn no_processor_reads_through_page_tables_of_the_time_given_up() {
+    virtax_program::logs();
+    let rounds = number("VIRTAX_TRY_ROUNDS", 1000);
+    let pinned = Command::new("taskset")
+        .args(["-a", "-c", "-p", "1", &std::process::id().to_string()])
+        .stdout(std::process::Stdio::null())
+        .status()
+        .expect("taskset runs");
+    assert!(pinned.success());
+    let bed = Bed::of(1).await;
+    let (vm, console, region) = bed.booted().await;
+    let built = remaps();
+    for (at, part) in built.chunks(256).enumerate() {
+        let part: String = part.iter().map(|byte| format!("\\x{byte:02x}")).collect();
+        console
+            .answer(
+                &vm,
+                &format!("part{at}"),
+                &format!("printf '{part}' >>/tmp/remaps && echo in"),
+            )
+            .await;
+    }
+    let up = console
+        .answer(
+            &vm,
+            "remaps",
+            "chmod +x /tmp/remaps; { /tmp/remaps & } >/dev/null 2>&1; until [ -e /tmp/remapped ]; do sleep 0.1; done; echo up",
+        )
+        .await;
+    assert_eq!(up, "up");
+    // The shell that was asked is done, and the program runs alone.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let _ = vm.pause();
+    let point = tokio::task::block_in_place(|| point(&bed, &vm, &region));
+    vm.resume().expect("the machine runs on");
+    let said = || {
+        let seen = console.0.lock().expect("the lock is not poisoned");
+        seen.matches("virtax-try: stale").count()
+    };
+    let mut stale = BTreeMap::new();
+    for undone in [Undone::Nothing, Undone::Translations] {
+        leave(undone, 0);
+        let before = said();
+        for round in 0..rounds {
+            // Some while of its own, so that either set is mapped as it is
+            // held; and nothing else is asked of the machine, whose processor
+            // would then have other page tables than at the point.
+            tokio::time::sleep(Duration::from_micros(2_000 + (round as u64 * 977) % 5_000)).await;
+            let _ = vm.pause();
+            vm.rewind(&point.state, &point.own, Revert::Copy)
+                .expect("the machine is put back");
+            vm.resume().expect("the machine runs on");
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        stale.insert(format!("{undone:?}"), said() - before);
+    }
+    leave(Undone::Nothing, 0);
+    println!(
+        "virtax-try: wrong reads in {rounds} rewinds each, by what was left undone: {stale:?}"
+    );
+    assert_eq!(stale["Nothing"], 0);
+    assert!(stale["Translations"] > 0, "the program sees none left");
+    tokio::task::block_in_place(|| drop(vm));
+    bed.control.remove(&region.name).unwrap().unwrap();
+}
+
+/// The program that maps the same addresses anew, for the machine to run.
+fn remaps() -> Vec<u8> {
+    let directory = tempfile::tempdir().expect("a directory");
+    let built = directory.path().join("remaps");
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/rewind/remaps.c");
+    let done = Command::new("cc")
+        .args(["-O1", "-static", "-nostdlib", "-fno-stack-protector", "-s"])
+        .args(["-Wl,--build-id=none", "-Wl,-z,noseparate-code"])
+        .arg("-o")
+        .args([built.as_os_str(), source.as_ref()])
+        .status()
+        .expect("cc runs");
+    assert!(done.success());
+    std::fs::read(built).expect("the program is there")
 }
 
 /// What stock virtax does to go back to a point: another machine is started

@@ -8,14 +8,15 @@
 //! Its disks are not put back: a machine one of whose disks was written since
 //! is refused, and runs on as it was.
 
-use std::time::Instant;
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use virtax_vmm as vmm;
 
 use super::{Cluster, Hand, HeldRegion, Moment, Processes, Steer, alter, lock, moment_told, runs};
 use crate::names::*;
 use crate::peers::{NotRewound, Rewound};
-use crate::state::{Kept, Machine, Phase, Saved, State, Taken};
+use crate::state::{Disk, Kept, Machine, Phase, Saved, State, Taken};
 
 type Storage = virtax_storage::storage_client::StorageClient<tonic::transport::Channel>;
 
@@ -23,6 +24,10 @@ type Storage = virtax_storage::storage_client::StorageClient<tonic::transport::C
 /// kept, so that it writes them without a fault; those it wrote once and
 /// never again are kept too. One rewind in this many gives all of them up.
 const SHEDS_EVERY: u32 = 256;
+
+/// How long the storage server is given to say whether the machine's disks
+/// were written.
+const STORAGE_ANSWERS: Duration = Duration::from_secs(5);
 
 /// The point taken last of a machine that still runs in the vmm it was taken
 /// of.
@@ -34,6 +39,10 @@ pub(super) struct Latest {
     /// Whether init's library was looked at by then: a rewind undoes one it
     /// was given since, and nothing else about it.
     library_checked: bool,
+    /// The frozen layer that heads each disk, by its block's name, and the
+    /// layer the disk writes to since, once its storage server said it.
+    tops: BTreeMap<BlockName, LayerName>,
+    lives: BTreeMap<String, String>,
     storage: Option<Storage>,
     rewinds: u32,
 }
@@ -55,6 +64,8 @@ impl Latest {
                 .map(|(region, made)| (region.name.clone(), made.own.clone()))
                 .collect(),
             library_checked,
+            tops: taken.tops.clone(),
+            lives: BTreeMap::new(),
             storage: None,
             rewinds: 0,
         }
@@ -67,6 +78,40 @@ impl Latest {
             && regions.iter().zip(&self.own).all(|(region, (name, own))| {
                 !region.unsure && region.name == *name && region.own == *own
             })
+    }
+
+    /// Why the machine's disks are not what they were at the point, by what
+    /// their storage server says of them; None when they are.
+    fn disks_since(
+        &mut self,
+        disks: &[Disk],
+        said: Vec<virtax_storage::written_answer::Volume>,
+    ) -> Option<String> {
+        for disk in disks {
+            let volume = disk.volume.0.as_str();
+            let Some(said) = said.iter().find(|said| said.volume == volume) else {
+                return Some(format!(
+                    "its storage server says nothing of its disk {volume}"
+                ));
+            };
+            if said.written {
+                return Some(format!(
+                    "its disk {volume} was written since, and no disk is put back: a machine made with VIRTAX_ROOT=memory writes none under /"
+                ));
+            }
+            // Not written since it was last frozen: which must be for this
+            // point. The layer below it may be merged into another after,
+            // and the one it writes to then stays.
+            let known = self.lives.get(volume);
+            let top = self.tops.get(&disk.name);
+            if known.is_some_and(|live| *live != said.live)
+                || (known.is_none() && top.is_some_and(|top| top.0 != said.top))
+            {
+                return Some(format!("its disk {volume} was frozen again since"));
+            }
+            self.lives.insert(volume.to_owned(), said.live.clone());
+        }
+        None
     }
 
     fn undo(&self) -> vmm::rewind_request::Undo {
@@ -112,30 +157,15 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .filter(|found| found.on.as_ref() == Some(&self.node()))
             .ok_or(NotRewound::NotHere)?
             .clone();
-        self.may_rewind(id, &state, &found, point)?;
         let still = self
             .shared
             .gate
             .hold(id)
             .map_err(|why| refused(format!("{why:#}")))?;
+        self.may_rewind(id, &state, &found, point)?;
         let rewound = self.rewind_held(id, &found).await;
         drop(still);
         let (rewound, times) = rewound?;
-        // What init was told since is undone with its memory, and what it
-        // drew from the host as it started is told it anew.
-        if let Some(running) = self.running.as_mut() {
-            running.telling = None;
-            running.ends = None;
-            running.told_begin = std::sync::Arc::default();
-            let checked = running.latest.as_ref();
-            let checked = checked.is_some_and(|latest| latest.library_checked);
-            running.library_checked = std::sync::Arc::new(checked.into());
-            running.after.send_replace(Moment::Waiting {
-                moment: virtax_init_proto::init::Hook::AfterStartFromPoint,
-                since: Instant::now(),
-                holds: false,
-            });
-        }
         self.tell(id, &found);
         tracing::info!(
             %id,
@@ -210,6 +240,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         };
         let blocks = self.parts.paths.blocks.clone();
         let running = self.running.as_mut().ok_or(NotRewound::NotHere)?;
+        let latest = running.latest.as_mut().ok_or(NotRewound::NotHere)?;
         // As for a capture: a moment of the start is told before it is undone.
         if found.begin.is_some() {
             moment_told(id, &running.after, &running.orders).await;
@@ -223,7 +254,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         if let Err(status) = paused {
             let why = format!("its vmm refused to pause it: {}", status.message());
             // It may hold it all the same: a machine that runs refuses this.
-            let _ = running.orders.resume(vmm::ResumeRequest {}).await;
+            if let Err(status) = running.orders.resume(vmm::ResumeRequest {}).await {
+                tracing::debug!(%id, why = status.message(), "a machine that was not paused is not resumed");
+            }
             return Err(refused(why));
         }
         running.phase = Phase::Paused;
@@ -234,34 +267,25 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .iter()
             .map(|disk| disk.volume.0.clone())
             .collect();
-        let Some(latest) = running.latest.as_mut() else {
-            return Err(NotRewound::NotHere);
-        };
-        let written = match volumes.is_empty() {
-            true => Ok(None),
+        let said = match volumes.is_empty() {
+            true => Ok(Vec::new()),
             false => {
                 let storage = latest
                     .storage
                     .get_or_insert_with(|| Storage::new(virtax_program::unix_channel(&blocks)));
-                storage
-                    .written(virtax_storage::WrittenRequest { volumes })
-                    .await
-                    .map(|answer| {
-                        answer
-                            .into_inner()
-                            .volumes
-                            .into_iter()
-                            .find(|volume| volume.written)
-                            .map(|volume| volume.volume)
-                    })
+                let asked = storage.written(virtax_storage::WrittenRequest { volumes });
+                // The machine is held still meanwhile.
+                match tokio::time::timeout(STORAGE_ANSWERS, asked).await {
+                    Ok(answer) => answer.map(|answer| answer.into_inner().volumes),
+                    Err(_) => Err(tonic::Status::deadline_exceeded(
+                        "it did not answer in time",
+                    )),
+                }
             }
         };
         mark("disks");
-        let refusal = match written {
-            Ok(None) => None,
-            Ok(Some(volume)) => Some(format!(
-                "its disk {volume} was written since, and no disk is put back: a machine made with VIRTAX_ROOT=memory writes none under /"
-            )),
+        let refusal = match said {
+            Ok(said) => latest.disks_since(&found.disks, said),
             Err(status) => Some(format!(
                 "its storage server does not say whether its disks were written: {}",
                 status.message()
@@ -277,6 +301,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .rewind(vmm::RewindRequest {
                 state: latest.state.0.clone(),
                 undo: undo.into(),
+                own: latest.own.iter().map(|(_, own)| own.to_string()).collect(),
             })
             .await;
         mark("rewind");
@@ -286,7 +311,12 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         };
         latest.rewinds = latest.rewinds.wrapping_add(1);
         let point = latest.point.clone();
-        self.runs_on(id).await?;
+        self.forget_since();
+        if let Err(NotRewound::Refused(why)) = self.runs_on(id).await {
+            return Err(refused(format!(
+                "it was put back to its point {point} all the same: {why}"
+            )));
+        }
         mark("resume");
         Ok((
             Rewound {
@@ -296,6 +326,29 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             },
             times,
         ))
+    }
+
+    /// Forgets what init was told since the point: that is undone with the
+    /// machine's memory, and what init drew from the host as it started is
+    /// told it anew. Before the machine runs on: should it not yet, it is
+    /// told once it does.
+    fn forget_since(&mut self) {
+        let Some(running) = self.running.as_mut() else {
+            return;
+        };
+        running.telling = None;
+        running.ends = None;
+        running.told_begin = std::sync::Arc::default();
+        let checked = running
+            .latest
+            .as_ref()
+            .is_some_and(|latest| latest.library_checked);
+        running.library_checked = std::sync::Arc::new(checked.into());
+        running.after.send_replace(Moment::Waiting {
+            moment: virtax_init_proto::init::Hook::AfterStartFromPoint,
+            since: Instant::now(),
+            holds: false,
+        });
     }
 
     /// Lets the machine, held here, run on.
@@ -332,7 +385,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         if let Some(running) = self.running.as_mut() {
             running.latest = None;
         }
-        let _ = self.order(id, Steer::Stop { power_button: None }).await;
+        if let Err(error) = self.order(id, Steer::Stop { power_button: None }).await {
+            tracing::error!(%id, "it could not be stopped either, and its vmm never lets it run on: {error:#}");
+        }
         refused(format!(
             "{}; it was stopped and starts again from its disks: a machine can be started from the point",
             status.message()

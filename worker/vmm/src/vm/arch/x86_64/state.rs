@@ -2,7 +2,7 @@ use anyhow::Context;
 use kvm_bindings::{
     CpuId, KVM_IRQCHIP_IOAPIC, KVM_IRQCHIP_PIC_MASTER, KVM_IRQCHIP_PIC_SLAVE,
     KVM_MAX_CPUID_ENTRIES, Msrs, kvm_clock_data, kvm_cpuid_entry2, kvm_irqchip, kvm_msr_entry,
-    kvm_vcpu_events, kvm_xsave,
+    kvm_sregs, kvm_vcpu_events, kvm_xsave,
 };
 use kvm_ioctls::{Cap, Kvm, VcpuFd, VmFd};
 use zerocopy::{FromBytes, Immutable, IntoBytes};
@@ -299,6 +299,28 @@ pub fn restore_processor(
     set_msrs(vcpu, saved, |_| true)?;
     set_events(vcpu, saved)
 }
+
+/// Makes a processor forget what it knows of the machine's page tables, which
+/// were put back in memory without its being told: it would go on reading
+/// through those of the time given up. KVM has it forget them all as it takes
+/// a CR3 that is another than it had, so it is given one that is not the
+/// machine's; [`rewind_processor`] then gives it its own, again another.
+pub fn forget_translations(vcpu: &VcpuFd, saved: &saved::Processor) -> anyhow::Result<()> {
+    let mut sregs: kvm_sregs = read(&saved.sregs, "special registers")?;
+    let now = vcpu
+        .get_sregs()
+        .context("cannot read the processor's special registers")?;
+    let own = sregs.cr3;
+    sregs.cr3 = [own ^ PAGE_TABLE, own ^ (PAGE_TABLE << 1)]
+        .into_iter()
+        .find(|other| *other != now.cr3)
+        .unwrap_or(own);
+    vcpu.set_sregs(&sregs)
+        .context("this host does not take other page tables for the processor")
+}
+
+/// The lowest bit of CR3 that is of the page table's address.
+const PAGE_TABLE: u64 = 1 << 12;
 
 /// Puts a processor that ran on back to `saved`, a state it had earlier in
 /// this very machine: what never changes while a processor lives (its CPUID,
