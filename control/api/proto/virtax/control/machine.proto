@@ -19,6 +19,11 @@ service Machine {
   rpc Hibernate(HibernateRequest) returns (virtax.cluster.Wanted);
   rpc Wake(WakeRequest) returns (virtax.cluster.Wanted);
   rpc Capture(CaptureRequest) returns (virtax.machine.Point);
+  // Puts a running machine back to its latest point where it runs: the same
+  // machine, on the same worker, at the same addresses, with the memory,
+  // processors and devices it had then. Refused, with nothing changed, when
+  // one of its disks was written since.
+  rpc Rewind(RewindRequest) returns (RewindAnswer);
   rpc Move(MoveRequest) returns (virtax.cluster.Placed);
   rpc Back(BackRequest) returns (virtax.cluster.Placed);
   rpc Resize(ResizeRequest) returns (virtax.cluster.Placed);
@@ -45,6 +50,22 @@ message CreateRequest {
 
 message GetRequest {
   string machine = 1;
+}
+
+message RewindRequest {
+  string machine = 1;
+  // The point to put it back to, which must be its latest: refused when
+  // another was taken since. Its latest, when none is given.
+  optional string point = 2;
+}
+
+message RewindAnswer {
+  // The point the machine is back at.
+  string point = 1;
+  // The pages of memory it had written since, each undone.
+  uint64 pages = 2;
+  // How long it was held still, in microseconds.
+  uint64 held_still = 3;
 }
 
 message ListRequest {

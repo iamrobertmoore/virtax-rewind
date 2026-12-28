@@ -687,6 +687,9 @@ struct Running {
     /// How many times the machine's init library was replaced: an init that
     /// did not know how the command ended is asked again once it is.
     replaced: Arc<std::sync::atomic::AtomicU64>,
+    /// The point taken of it last while this vmm runs it, to which it can be
+    /// put back where it is.
+    latest: Option<rewind::Latest>,
 }
 
 /// The asks of how an oci machine's command ended, made of its init while
@@ -2451,6 +2454,7 @@ fn found_running(
         ends: None,
         told_begin: Arc::default(),
         replaced: Arc::default(),
+        latest: None,
     }
 }
 
@@ -3421,7 +3425,7 @@ fn asked_about(asked: &crate::peers::Asked) -> MachineId {
         Asked::Bring(coming) => MachineId::from(coming.machine.as_str()),
         Asked::Pages(pages) => MachineId::from(pages.first.machine.as_str()),
         Asked::Last(last) => MachineId::from(last.first.machine.as_str()),
-        Asked::Run { machine, .. } => machine.clone(),
+        Asked::Run { machine, .. } | Asked::Rewind { machine, .. } => machine.clone(),
         Asked::Pushed { request, .. } => MachineId::from(request.machine.as_str()),
         Asked::Redirect { request, .. } => MachineId::from(request.machine.as_str()),
         Asked::Carry { request, .. } => MachineId::from(request.machine.as_str()),
@@ -4241,7 +4245,10 @@ impl<C: Cluster, P: Processes> Worker<C, P> {
                 )));
                 return None;
             }
-            asked @ (Asked::Expect { .. } | Asked::Bring(_) | Asked::Forget { .. }) => {
+            asked @ (Asked::Expect { .. }
+            | Asked::Bring(_)
+            | Asked::Forget { .. }
+            | Asked::Rewind { .. }) => {
                 return Some(crate::peers::Asking {
                     asked,
                     answer,
@@ -8993,6 +9000,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     running.ends = None;
                     running.given = Given::default();
                     running.altered = alter::Altered::default();
+                    running.latest = None;
                 }
             }
             Ok(_) => {
@@ -9059,6 +9067,16 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     .await
             }
             Asked::Bring(coming) => self.bring_coming(coming).await,
+            Asked::Rewind {
+                machine,
+                point,
+                position,
+                rewound,
+            } => {
+                caught_up(&*self.parts.cluster, position).await;
+                let _ = rewound.send(self.rewind(&machine, point.as_ref()).await);
+                Ok(())
+            }
             Asked::Forget {
                 machine,
                 from,
@@ -10307,7 +10325,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         let busy = match order {
             Steer::Pause => running
                 .orders
-                .pause(vmm::PauseRequest {})
+                .pause(vmm::PauseRequest::default())
                 .await
                 .map_err(refused("pause"))?,
             Steer::Resume => running
@@ -11386,6 +11404,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             ends: None,
             told_begin: Arc::default(),
             replaced: Arc::default(),
+            latest: None,
         })
     }
 
@@ -11521,6 +11540,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 ends: None,
                 told_begin: Arc::default(),
                 replaced: Arc::default(),
+                latest: None,
             }),
             Err(error) => {
                 socket.end().await?;
@@ -11739,7 +11759,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         if was == Phase::Running {
             running
                 .orders
-                .pause(vmm::PauseRequest {})
+                .pause(vmm::PauseRequest::default())
                 .await
                 .map_err(refused("pause"))?;
         }
@@ -12043,6 +12063,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 layer: layer.clone(),
                 on: node.clone(),
             });
+        }
+        if *kept == Kept::ForCallers
+            && let Some(running) = self.running.as_mut()
+        {
+            running.latest = Some(rewind::Latest::of(point, &taken, &held.regions, &frozen));
         }
         self.save(&taken);
         self.keep(point, &taken, seen).await;
@@ -14508,6 +14533,7 @@ mod laying;
 mod left_over;
 mod module_calls;
 mod redirect;
+mod rewind;
 pub mod runs;
 mod stopping;
 mod straight;

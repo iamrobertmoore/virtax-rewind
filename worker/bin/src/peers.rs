@@ -75,6 +75,14 @@ pub enum Asked {
         request: wire::CarryRequest,
         carried: oneshot::Sender<Result<u64, String>>,
     },
+    /// A machine that runs here is put back to its latest point, in its turn.
+    Rewind {
+        machine: MachineId,
+        point: Option<crate::names::PointId>,
+        /// The asker's position: its points up to there are known here first.
+        position: u64,
+        rewound: oneshot::Sender<Result<Rewound, NotRewound>>,
+    },
     Pushed {
         request: wire::PushedRequest,
         followed: oneshot::Sender<Result<wire::PushedAnswer, String>>,
@@ -98,6 +106,25 @@ pub enum NotRun {
     /// This worker cannot run the machine at all: it could not open its disks
     /// and has let go of everything it had of them.
     Cannot(String),
+}
+
+/// A machine was put back to `point`, its latest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rewound {
+    pub point: crate::names::PointId,
+    pub pages: u64,
+    pub held_still_us: u64,
+}
+
+/// Why a machine was not put back to its latest point.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotRewound {
+    /// A point of it is asked for and not taken yet: asked again shortly, it
+    /// is its latest.
+    NotYet,
+    NotHere,
+    /// It runs on as it was, unless the words say otherwise.
+    Refused(String),
 }
 
 /// What one call of a round's pages came to here.
@@ -140,6 +167,36 @@ pub struct Asking {
     pub asked: Asked,
     pub answer: oneshot::Sender<Result<(), String>>,
     pub since: std::time::Instant,
+}
+
+/// Asks this worker's work about a machine, in the machine's turn, for a
+/// caller that is not another worker.
+#[derive(Clone)]
+pub struct Asks(mpsc::Sender<Asking>);
+
+impl Asks {
+    /// None when the work has ended.
+    pub async fn rewind(
+        &self,
+        machine: MachineId,
+        point: Option<crate::names::PointId>,
+        position: u64,
+    ) -> Option<Result<Rewound, NotRewound>> {
+        let (rewound, answered) = oneshot::channel();
+        let (answer, _) = oneshot::channel();
+        let asking = Asking {
+            asked: Asked::Rewind {
+                machine,
+                point,
+                position,
+                rewound,
+            },
+            answer,
+            since: std::time::Instant::now(),
+        };
+        self.0.send(asking).await.ok()?;
+        answered.await.ok()
+    }
 }
 
 pub struct Peers {
@@ -308,6 +365,10 @@ fn send_assets(
 }
 
 impl Peers {
+    pub fn asks(&self) -> Asks {
+        Asks(self.asking.clone())
+    }
+
     pub fn showing(&self) -> Showing {
         self.showing.clone()
     }

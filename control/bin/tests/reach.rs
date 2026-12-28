@@ -146,6 +146,29 @@ impl Reach for Fake {
         }))
     }
 
+    async fn rewind(
+        &self,
+        request: Request<worker::RewindRequest>,
+    ) -> Result<Response<worker::RewindAnswer>, Status> {
+        let request = request.into_inner();
+        if request.point.as_deref() == Some("written") {
+            return Err(virtax_program::failure(
+                Code::FailedPrecondition,
+                "the machine is not put back to its latest point: its disk was written",
+                "virtax.machine.CannotRewind",
+                &virtax_machine::proto::CannotRewind {
+                    machine: request.machine,
+                    why: String::from("its disk was written"),
+                },
+            ));
+        }
+        Ok(Response::new(worker::RewindAnswer {
+            point: request.point.unwrap_or_else(|| String::from("latest")),
+            pages: 42,
+            held_still: 1234,
+        }))
+    }
+
     async fn progress(
         &self,
         request: Request<worker::ProgressRequest>,
@@ -510,6 +533,40 @@ async fn files_and_the_console_reach_a_machine_through_its_worker() {
                 machine: placed.id.clone()
             }),
             "a machine that is not moving is said to be not moving in the control API's own words"
+        );
+
+        let rewound = machines
+            .rewind(machine::RewindRequest {
+                machine: placed.id.clone(),
+                point: None,
+            })
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(
+            rewound,
+            machine::RewindAnswer {
+                point: String::from("latest"),
+                pages: 42,
+                held_still: 1234
+            }
+        );
+        let written = machines
+            .rewind(machine::RewindRequest {
+                machine: placed.id.clone(),
+                point: Some(String::from("written")),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(written.code(), Code::FailedPrecondition, "{written:?}");
+        assert_eq!(
+            virtax_program::failure_detail::<virtax_machine::proto::CannotRewind>(
+                &written,
+                "virtax.machine.CannotRewind"
+            )
+            .map(|cannot| cannot.why),
+            Some(String::from("its disk was written")),
+            "what the worker refuses a rewind with reaches the caller as it said it"
         );
 
         let not_given = |field: &str, refused: Status| {

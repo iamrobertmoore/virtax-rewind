@@ -1080,6 +1080,7 @@ async fn serve<C: cluster::Cluster>(
         }
     };
     let showing = peers.showing();
+    let asks = peers.asks();
     let workers = {
         let peers_layer = virtax_program::telemetry::grpc::GrpcServerLayer::new(
             virtax_program::telemetry::grpc::GrpcTrust::Internal,
@@ -1100,6 +1101,7 @@ async fn serve<C: cluster::Cluster>(
                     sockets.clone(),
                     landing.clone(),
                     runs.clone(),
+                    asks,
                     proof.check(),
                 ))),
             SocketAddr::new(own.listen, ports::WORKERS),

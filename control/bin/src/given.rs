@@ -218,6 +218,7 @@ ids! {
     machine::HibernateRequest => machine;
     machine::WakeRequest => machine;
     machine::CaptureRequest => machine;
+    machine::RewindRequest => machine;
     machine::BackRequest => machine;
     machine::MovingRequest => machine;
     inside::LogsRequest => machine;

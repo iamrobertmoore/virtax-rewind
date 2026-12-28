@@ -6,7 +6,8 @@ use super::{Back, judged};
 use crate::reach::proto::reach_client::ReachClient;
 use crate::reach::proto::reach_server::{Reach, ReachServer};
 use crate::reach::proto::{
-    CallRequest, Chunk, ConsoleRequest, MoveProgress, ProgressRequest, RunsAnswer, RunsRequest,
+    CallRequest, Chunk, ConsoleRequest, MoveProgress, ProgressRequest, RewindAnswer, RewindRequest,
+    RunsAnswer, RunsRequest,
 };
 use crate::reach::{Heard, RUNS_PATIENCE, ask_runs, heard};
 
@@ -123,6 +124,13 @@ impl Reach for Recording {
             runs: self.1,
             view: Some(7),
         }))
+    }
+
+    async fn rewind(
+        &self,
+        _: tonic::Request<RewindRequest>,
+    ) -> Result<Response<RewindAnswer>, Status> {
+        Err(Status::unimplemented("rewind"))
     }
 }
 

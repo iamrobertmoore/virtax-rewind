@@ -761,6 +761,30 @@ impl crate::storage_server::Storage for Blocks {
         }))
     }
 
+    async fn written(
+        &self,
+        request: Request<crate::WrittenRequest>,
+    ) -> Result<Response<crate::WrittenAnswer>, Status> {
+        let engine = &self.inner.engine;
+        let volumes = request
+            .into_inner()
+            .volumes
+            .into_iter()
+            .map(|volume| {
+                let (live, top, written) = engine
+                    .written(&VolumeName::from(volume.clone()))
+                    .map_err(|error| Status::failed_precondition(error.to_string()))?;
+                Ok(crate::written_answer::Volume {
+                    volume,
+                    live: live.into(),
+                    top: top.map(String::from).unwrap_or_default(),
+                    written,
+                })
+            })
+            .collect::<Result<_, Status>>()?;
+        Ok(Response::new(crate::WrittenAnswer { volumes }))
+    }
+
     async fn attach(
         &self,
         request: Request<crate::AttachRequest>,

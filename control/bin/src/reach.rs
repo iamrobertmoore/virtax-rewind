@@ -273,6 +273,51 @@ impl Api {
         Ok(relayed(told, machine))
     }
 
+    /// Has the worker a machine runs on put it back to its latest point.
+    pub(crate) async fn rewound(
+        &self,
+        machine: &str,
+        point: Option<String>,
+    ) -> Result<virtax_control_api::machine::RewindAnswer, Status> {
+        let state = self.state();
+        let placed = state
+            .table::<virtax_cluster::state::Machines>()
+            .get(&String::from(machine))
+            .ok_or_else(|| no_such_machine(machine))?;
+        if placed.phase() != Phase::Running {
+            return Err(failure::failure(
+                Code::FailedPrecondition,
+                "the machine cannot do this in the phase it is in",
+                "virtax.machine.WrongPhase",
+                &WrongPhase {
+                    phase: placed.phase,
+                    toward: None,
+                },
+            ));
+        }
+        let (at, _) = self.cluster.repository().agreed();
+        let (mut reach, address) = self.worker_of(machine, placed.on.as_ref())?;
+        let rewound = reach
+            .rewind(proto::RewindRequest {
+                machine: machine.to_owned(),
+                point,
+                at: at.0,
+            })
+            .await
+            .map_err(|status| {
+                if lost(&status) {
+                    self.workers.forget(&address);
+                }
+                translated(status, machine)
+            })?
+            .into_inner();
+        Ok(virtax_control_api::machine::RewindAnswer {
+            point: rewound.point,
+            pages: rewound.pages,
+            held_still: rewound.held_still,
+        })
+    }
+
     /// What `worker` says when asked whether it runs `machine`, from a view at
     /// or past `at`; with `keep`, a worker that cannot tell promises not to run
     /// it and says false.

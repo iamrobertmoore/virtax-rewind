@@ -9,6 +9,8 @@ service Reach {
   // Whether this worker runs a machine: asked by a control node before it
   // brings back a machine moved here.
   rpc Runs(RunsRequest) returns (RunsAnswer);
+  // Puts a machine that runs here back to its latest point, in place.
+  rpc Rewind(RewindRequest) returns (RewindAnswer);
 }
 
 message Chunk {
@@ -67,6 +69,24 @@ message MoveProgress {
 
 message NotMoving {
   string machine = 1;
+}
+
+message RewindRequest {
+  string machine = 1;
+  // The point it is to be put back to, which must be its latest; whichever
+  // that is when none is given.
+  optional string point = 2;
+  // The position of the asker's view of the cluster: a point the asker knows
+  // of is one this worker knows of when it answers.
+  uint64 at = 3;
+}
+
+message RewindAnswer {
+  string point = 1;
+  // The pages of memory the machine wrote since, each undone.
+  uint64 pages = 2;
+  // How long the machine was held still, in microseconds.
+  uint64 held_still = 3;
 }
 
 message RunsRequest {

@@ -12,6 +12,10 @@ service Storage {
   // What this storage server serves and follows now: read only, for a
   // worker that is being emptied before a rollout.
   rpc Serving(ServingRequest) returns (ServingAnswer);
+  // Whether each of these volumes was written since it was last frozen: read
+  // only. The asker holds the machine that writes them still. A storage
+  // server of a build before answers Unimplemented.
+  rpc Written(WrittenRequest) returns (WrittenAnswer);
 }
 
 message ServingRequest {}
@@ -24,6 +28,23 @@ message ServingAnswer {
   repeated string followed = 2;
   // The volumes a vmm has attached.
   repeated string attached = 3;
+}
+
+message WrittenRequest {
+  repeated string volumes = 1;
+}
+
+message WrittenAnswer {
+  message Volume {
+    string volume = 1;
+    // The layer its writes go to now.
+    string live = 2;
+    // The frozen layer right below it; empty for a volume with none.
+    string top = 3;
+    bool written = 4;
+  }
+  // One for each volume asked about, in the order asked.
+  repeated Volume volumes = 1;
 }
 
 message AnyLayer {

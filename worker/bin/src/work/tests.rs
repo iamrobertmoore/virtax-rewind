@@ -471,6 +471,7 @@ mod redirect;
 mod refused;
 mod regions;
 mod restarted;
+mod rewind;
 mod runs;
 mod services;
 mod shown;
@@ -1050,6 +1051,10 @@ struct Held {
     pauses: usize,
     /// Why its machine's last run ended by a fault, as it says.
     why_ended: Option<String>,
+    /// The rewinds it was ordered, each with the state and how.
+    rewinds: Vec<(Vec<u8>, i32)>,
+    /// What it answers a rewind with, when not that it made it.
+    refuses_rewind: Option<Status>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1767,6 +1772,30 @@ impl Vmm for FakeVmm {
         Ok(Response::new(vmm::Seen {
             file: file.display().to_string(),
             assets,
+        }))
+    }
+
+    async fn rewind(
+        &self,
+        request: Request<vmm::RewindRequest>,
+    ) -> Result<Response<vmm::Rewound>, Status> {
+        let request = request.into_inner();
+        let mut held = self.0.lock().unwrap();
+        assert!(
+            held.holding
+                .as_ref()
+                .is_some_and(|(_, phase)| *phase == i32::from(machine::Phase::Paused)),
+            "a machine is put back only while it is held"
+        );
+        held.rewinds.push((request.state, request.undo));
+        if let Some(refused) = held.refuses_rewind.clone() {
+            return Err(refused);
+        }
+        drop(held);
+        Ok(Response::new(vmm::Rewound {
+            busy: Some(self.busy()?.into_inner()),
+            dropped: 0,
+            copied: 9,
         }))
     }
 

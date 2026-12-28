@@ -696,6 +696,7 @@ impl Side {
             crate::work::Landing::default(),
             crate::work::runs::Runs::default(),
         );
+        let asks = peers.asks();
         tokio::spawn(virtax_program::serve_tcp(
             tonic::transport::Server::builder()
                 .add_service(
@@ -708,6 +709,7 @@ impl Side {
                     sockets.clone(),
                     landing.clone(),
                     runs.clone(),
+                    asks,
                     proof.check(),
                 )),
             SocketAddr::new(IpAddr::V4(self.at), ports::WORKERS),

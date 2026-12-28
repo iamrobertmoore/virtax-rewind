@@ -18,7 +18,12 @@ pub struct Reached {
     sockets: Sockets,
     landing: crate::work::Landing,
     runs: crate::work::runs::Runs,
+    asking: crate::peers::Asks,
 }
+
+/// The longest a machine's rewind waits for a point asked of it before to be
+/// taken, and for its turn.
+const REWINDING: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The longest a request for a machine that is landing here waits for it to
 /// run here.
@@ -28,6 +33,7 @@ pub fn reach(
     sockets: Sockets,
     landing: crate::work::Landing,
     runs: crate::work::runs::Runs,
+    asking: crate::peers::Asks,
     check: virtax_cluster::proof::Check,
 ) -> virtax_program::passed::CutIsFailure<
     tonic::service::interceptor::InterceptedService<
@@ -41,6 +47,7 @@ pub fn reach(
             sockets,
             landing,
             runs,
+            asking,
         },
         check,
     ))
@@ -55,6 +62,18 @@ fn not_moving(machine: &str) -> Status {
         "virtax.worker.NotMoving",
         &NotMoving {
             machine: machine.to_owned(),
+        },
+    )
+}
+
+fn cannot_rewind(machine: &str, why: String) -> Status {
+    virtax_program::failure(
+        tonic::Code::FailedPrecondition,
+        format!("the machine is not put back to its latest point: {why}"),
+        "virtax.machine.CannotRewind",
+        &virtax_machine::proto::CannotRewind {
+            machine: machine.to_owned(),
+            why,
         },
     )
 }
@@ -179,6 +198,52 @@ impl Reach for Reached {
             }
         };
         Ok(Response::new(crate::proto::RunsAnswer { runs, view: None }))
+    }
+
+    /// Asked again while a point the asker knows of is not taken yet, so that
+    /// a capture and a rewind right after it need no wait between them.
+    async fn rewind(
+        &self,
+        request: Request<crate::proto::RewindRequest>,
+    ) -> Result<Response<crate::proto::RewindAnswer>, Status> {
+        use crate::peers::NotRewound;
+        let request = request.into_inner();
+        let id = MachineId::from(request.machine.as_str());
+        let since = std::time::Instant::now();
+        loop {
+            if self.socket_now(&id).is_none() {
+                return Err(no_such_machine(&request.machine));
+            }
+            let asked = self.asking.rewind(
+                id.clone(),
+                request.point.as_deref().map(crate::names::PointId::from),
+                request.at,
+            );
+            let answered = tokio::time::timeout(REWINDING, asked)
+                .await
+                .map_err(|_| Status::deadline_exceeded("the machine's turn did not come in time"))?
+                .ok_or_else(|| Status::unavailable("this worker is stopping"))?;
+            match answered {
+                Ok(rewound) => {
+                    return Ok(Response::new(crate::proto::RewindAnswer {
+                        point: rewound.point.0,
+                        pages: rewound.pages,
+                        held_still: rewound.held_still_us,
+                    }));
+                }
+                Err(NotRewound::NotYet) if since.elapsed() < REWINDING => {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+                Err(NotRewound::NotYet) => {
+                    return Err(cannot_rewind(
+                        &request.machine,
+                        String::from("a point asked of it before is not taken yet"),
+                    ));
+                }
+                Err(NotRewound::NotHere) => return Err(no_such_machine(&request.machine)),
+                Err(NotRewound::Refused(why)) => return Err(cannot_rewind(&request.machine, why)),
+            }
+        }
     }
 
     async fn progress(
@@ -417,6 +482,7 @@ mod tests {
             sockets,
             landing: crate::work::Landing::default(),
             runs: crate::work::runs::Runs::default(),
+            asking: crate::peers::peers().0.asks(),
         }
     }
 
@@ -625,6 +691,7 @@ mod tests {
                         sockets,
                         crate::work::Landing::default(),
                         crate::work::runs::Runs::default(),
+                        crate::peers::peers().0.asks(),
                         virtax_cluster::proof::NodeProof::default().check(),
                     )),
                     "127.0.0.1:7403".parse().unwrap(),

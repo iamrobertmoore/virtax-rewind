@@ -486,7 +486,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         if running.phase == Phase::Running {
             running
                 .orders
-                .pause(vmm::PauseRequest {})
+                .pause(vmm::PauseRequest::default())
                 .await
                 .map_err(refused("pause"))?;
         }

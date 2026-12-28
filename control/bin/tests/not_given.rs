@@ -443,6 +443,7 @@ async fn machine_requests_name_what_they_leave_out() {
     case!("machine", m.wake(machine::WakeRequest::default()));
     case!("machine", m.capture(machine::CaptureRequest::default()));
     case!("machine", m.back(machine::BackRequest::default()));
+    case!("machine", m.rewind(machine::RewindRequest::default()));
     case!("machine", m.moving(machine::MovingRequest::default()));
     case!("machine", m.r#move(machine::MoveRequest::default()));
     case!(

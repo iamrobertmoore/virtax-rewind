@@ -107,3 +107,10 @@ message CannotStart {
 message CannotSave {
   string why = 1;
 }
+
+// The machine was not put back to its latest point where it runs: it runs on
+// as it was, unless why says otherwise.
+message CannotRewind {
+  string machine = 1;
+  string why = 2;
+}

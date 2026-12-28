@@ -14,8 +14,8 @@ use virtax_control_api::machine::{
     BackRequest, CaptureRequest, Chunk, ConsoleRequest, CreateRequest, EgressRequest, GetRequest,
     HibernateRequest, ListAnswer, ListRequest, MoveRequest, MovingRequest, NamesRequest,
     NotArriving, NotHeard, NotSettled, PauseRequest, PlugRequest, RemoveAnswer, RemoveRequest,
-    ResizeRequest, ResumeRequest, StartRequest, StopRequest, UnplugRequest, UpdateRequest,
-    WakeRequest, console_request,
+    ResizeRequest, ResumeRequest, RewindAnswer, RewindRequest, StartRequest, StopRequest,
+    UnplugRequest, UpdateRequest, WakeRequest, console_request,
 };
 use virtax_machine::proto::{
     Device, NoSuchMachine, NotOfTheNetwork, Point, Size, Start, device, start,
@@ -873,6 +873,17 @@ impl Service for Api {
         }))
         .await
         .map(crate::answered::answer)
+    }
+
+    async fn rewind(
+        &self,
+        request: Request<RewindRequest>,
+    ) -> Result<Response<RewindAnswer>, Status> {
+        crate::given::Given::given(request.get_ref())?;
+        let request = request.into_inner();
+        self.rewound(&request.machine, request.point)
+            .await
+            .map(Response::new)
     }
 
     async fn moving(

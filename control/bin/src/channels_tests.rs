@@ -32,7 +32,8 @@ mod gone {
     use crate::reach::proto::reach_client::ReachClient;
     use crate::reach::proto::reach_server::{Reach, ReachServer};
     use crate::reach::proto::{
-        CallRequest, Chunk, ConsoleRequest, MoveProgress, ProgressRequest, RunsAnswer, RunsRequest,
+        CallRequest, Chunk, ConsoleRequest, MoveProgress, ProgressRequest, RewindAnswer,
+        RewindRequest, RunsAnswer, RunsRequest,
     };
     use virtax_program::testing::Relay;
 
@@ -101,6 +102,13 @@ mod gone {
             _: tonic::Request<RunsRequest>,
         ) -> Result<Response<RunsAnswer>, Status> {
             Err(Status::unimplemented("runs"))
+        }
+
+        async fn rewind(
+            &self,
+            _: tonic::Request<RewindRequest>,
+        ) -> Result<Response<RewindAnswer>, Status> {
+            Err(Status::unimplemented("rewind"))
         }
     }
 
