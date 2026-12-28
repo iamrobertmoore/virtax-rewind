@@ -6088,6 +6088,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "clap",
+ "futures-util",
  "serde_json",
  "tokio",
  "tokio-stream",

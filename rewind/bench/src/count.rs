@@ -14,6 +14,15 @@ impl Times {
         self.0.push(took);
     }
 
+    pub fn add(&mut self, more: Self) {
+        self.0.extend(more.0);
+    }
+
+    /// How many a second there are, one after the other.
+    pub fn per_second(&self) -> f64 {
+        self.len() as f64 / self.0.iter().sum::<Duration>().as_secs_f64()
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }

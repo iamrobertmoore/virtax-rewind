@@ -3,8 +3,8 @@
 use anyhow::{Context as _, Result, bail};
 use tokio_stream::StreamExt as _;
 use virtax::{
-    Arrival, Bytes, Client, Disk, Ended, Exec, MachineHandle, MachineId, Net, NetworkId, Phase,
-    PointId, RemoveDisks, Size, Written,
+    Arrival, Bytes, Client, Device, Disk, Ended, Exec, MachineHandle, MachineId, Net, NetworkId,
+    Phase, PointId, RemoveDisks, Size, Written,
 };
 
 pub const IMAGE: &str = "docker.io/library/busybox:1.37";
@@ -66,6 +66,38 @@ impl Bed {
         Ok(bed)
     }
 
+    /// Another machine of this image on the same network, running `line`.
+    pub async fn beside(&self, name: &str, line: &str) -> Result<MachineHandle> {
+        let disk = self.client.disks().from_image(IMAGE).wait().await?;
+        let made = self
+            .client
+            .machines()
+            .create_oci(&disk.id, Size::new(1, Bytes::mib(512)))
+            .name(name)
+            .net(Net::new("main", &self.network))
+            .env("VIRTAX_ROOT", Root::InMemory.said())
+            .command(["sh", "-c", line])
+            .wait()
+            .await?;
+        Ok(self.client.machine(&arrived(made)?))
+    }
+
+    /// The machine's address on its network.
+    pub async fn address(&self) -> Result<String> {
+        let machine = self.client.machine(&self.machine).get().await?;
+        let nets = machine
+            .shape
+            .devices
+            .iter()
+            .filter_map(|device| match device {
+                Device::Net(net) => net.address.clone(),
+                _ => None,
+            });
+        nets.into_iter()
+            .next()
+            .context("the machine has no address")
+    }
+
     /// A machine made from the point, with a disk of its own.
     pub async fn fresh(&self, point: &PointId) -> Result<MachineHandle> {
         let copy: Disk = self.client.point(point).boot_disk().await?;
@@ -87,7 +119,7 @@ impl Bed {
     }
 }
 
-fn size() -> Result<Size> {
+pub fn size() -> Result<Size> {
     let gib = match std::env::var("REWIND_BENCH_GIB") {
         Ok(gib) => gib.parse().context("REWIND_BENCH_GIB is no number")?,
         Err(_) => 1,

@@ -4,24 +4,31 @@
 //! `clean` takes one point of a running machine and puts it back many times
 //! over; before each time the machine writes files, memory and a process of
 //! its own, and after each it must have none of them.
-//! `rates` runs two loops for the same time, one after the other: a machine
-//! made from the point, used and removed, and the same machine rewound.
+//! `rates` resets by turns in two ways, with the same work after each reset:
+//! a machine made from the point, used and removed, and one rewound.
+//! `curve` times a rewind by the pages written before it, and by the size
+//! of the machine's memory.
+//! `soak` puts a machine back for a long time while another loads its net
+//! and a third is captured and forked, and watches what the host holds.
 //! `refusals` brings about each reason a machine is not put back.
 //! `hunt` gives a loaded Redis random commands, each case from the same
 //! memory, until one ends it.
 
 mod bed;
+mod clean;
 mod count;
+mod curve;
 mod hunt;
+mod rates;
 mod redis;
 mod refusals;
+mod soak;
 
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result};
 use clap::Parser;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use bed::{Bed, ran};
-use count::Times;
+use bed::Bed;
 
 /// How the machine is as it was at its point again.
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -58,6 +65,34 @@ enum Bench {
     Rates {
         #[arg(long, default_value_t = 20)]
         seconds: u64,
+        /// Only new machines from the point: what a virtax without rewinds
+        /// can be asked for.
+        #[arg(long)]
+        no_rewind: bool,
+        /// What the command after each reset writes, in MiB of memory.
+        #[arg(long, default_value_t = 4)]
+        writes: usize,
+        /// How many resets go on at once, each of a machine of its own.
+        #[arg(long, default_value_t = 1)]
+        at_once: usize,
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
+    /// How long a rewind takes by what was written, and by memory size.
+    Curve {
+        #[arg(long, default_value_t = 20)]
+        rounds: usize,
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
+    /// Checked rewinds for a long time beside a loaded net and other
+    /// machines' captures and forks.
+    Soak {
+        #[arg(long, default_value_t = 60)]
+        seconds: u64,
+        /// The host's reader of what the module holds, virtax-module-look.
+        #[arg(long)]
+        look: std::path::PathBuf,
         #[arg(long)]
         out: Option<std::path::PathBuf>,
     },
@@ -86,10 +121,16 @@ enum Bench {
 #[tokio::main]
 async fn main() -> Result<()> {
     let bench = Bench::parse();
-    if let Bench::Refusals { out } = bench {
-        // Each has a machine of its own.
-        return said(&refusals::refusals().await?, out);
-    }
+    // These make the machines they need themselves.
+    let bench = match bench {
+        Bench::Refusals { out } => return said(&refusals::refusals().await?, out),
+        Bench::Curve { rounds, out } => return said(&curve::curve(rounds).await?, out),
+        Bench::Soak { seconds, look, out } => {
+            let soaked = soak::soak(Duration::from_secs(seconds), &look).await?;
+            return said(&soaked, out);
+        }
+        bench => bench,
+    };
     let bed = match bench {
         Bench::Hunt { .. } => Bed::make(hunt::IMAGE, hunt::RUNS, "true").await?,
         _ => {
@@ -98,13 +139,27 @@ async fn main() -> Result<()> {
         }
     };
     let (measured, out) = match bench {
-        Bench::Refusals { .. } => return Ok(()),
+        Bench::Refusals { .. } | Bench::Curve { .. } | Bench::Soak { .. } => return Ok(()),
         Bench::Clean {
             rounds,
             writes,
             out,
-        } => (clean(&bed, rounds, writes).await, out),
-        Bench::Rates { seconds, out } => (rates(&bed, Duration::from_secs(seconds)).await, out),
+        } => (clean::clean(&bed, rounds, writes).await, out),
+        Bench::Rates {
+            seconds,
+            no_rewind,
+            writes,
+            at_once,
+            out,
+        } => {
+            let asked = rates::Asked {
+                span: Duration::from_secs(seconds),
+                writes,
+                at_once,
+                rewinds: !no_rewind,
+            };
+            (rates::rates(&bed, &asked).await, out)
+        }
         Bench::Hunt {
             seconds,
             reset,
@@ -137,153 +192,4 @@ fn said(measured: &serde_json::Value, out: Option<std::path::PathBuf>) -> Result
     }
     println!("{text}");
     Ok(())
-}
-
-/// What the machine says of itself: its boot, its clock process's count, and
-/// whether anything of a round is there.
-const SAYS: &str = "cat /proc/sys/kernel/random/boot_id /run/count; \
-    ls /root/of-a-round /run/of-a-round /etc/of-a-round 2>/dev/null; \
-    ps | grep -c '[o]f-a-round-process'; echo said";
-
-/// The end of it when nothing of a round is there, and when all is.
-const NONE_LEFT: &str = "0 said";
-const LEFT: &str = "/etc/of-a-round /root/of-a-round /run/of-a-round 1 said";
-
-/// What a round leaves: files under / and in memory, a file of the image
-/// written over, and a process.
-fn leaves(writes: usize) -> String {
-    format!(
-        "echo x >/root/of-a-round; echo x >/etc/of-a-round; echo changed >/etc/hostname; \
-         dd if=/dev/urandom of=/run/of-a-round bs=1M count={writes} 2>/dev/null; \
-         sh -c 'sleep 1000; : of-a-round-process' >/dev/null 2>&1 </dev/null & \
-         test -s /run/of-a-round && echo left"
-    )
-}
-
-struct Said {
-    boot: String,
-    count: u64,
-    rest: String,
-}
-
-fn read(said: &str) -> Result<Said> {
-    let mut lines = said.lines();
-    let boot = lines.next().context("no boot id")?.to_owned();
-    let count = lines
-        .next()
-        .context("no count")?
-        .parse()
-        .context("the count is no number")?;
-    Ok(Said {
-        boot,
-        count,
-        rest: lines.collect::<Vec<_>>().join(" "),
-    })
-}
-
-async fn clean(bed: &Bed, rounds: usize, writes: usize) -> Result<serde_json::Value> {
-    let machine = bed.client.machine(&bed.machine);
-    let hostname = ran(&machine, "cat /etc/hostname").await?;
-    // The kernel draws its boot's id when it is first read: before the point.
-    ran(&machine, SAYS).await?;
-    let point = machine.capture().name("rewind-bench").wait().await?;
-    let then = read(&ran(&machine, SAYS).await?)?;
-    let vmm = bed::process(&bed.machine);
-    let leaves = leaves(writes);
-    let (mut calls, mut held, mut first) = (Times::new(), Times::new(), Times::new());
-    let mut pages = Vec::with_capacity(rounds);
-    for round in 1..=rounds {
-        let left = ran(&machine, &leaves).await?;
-        ensure!(
-            left.trim() == "left",
-            "round {round}: nothing was left: {left}"
-        );
-        let left = read(&ran(&machine, SAYS).await?)?.rest;
-        ensure!(
-            left == LEFT,
-            "round {round}: the check does not see what was left: {left}"
-        );
-        let from = Instant::now();
-        let rewound = machine
-            .rewind()
-            .await
-            .with_context(|| format!("round {round}"))?;
-        calls.took(from.elapsed());
-        let now = ran(&machine, SAYS).await?;
-        first.took(from.elapsed());
-        held.took(rewound.held_still);
-        pages.push(rewound.pages);
-        ensure!(rewound.point == point.id, "round {round}: another point");
-        let now = read(&now)?;
-        ensure!(
-            now.boot == then.boot,
-            "round {round}: the machine booted again"
-        );
-        ensure!(
-            now.rest == NONE_LEFT,
-            "round {round}: something of the round is still there: {}",
-            now.rest
-        );
-        // The clock process goes on from its count at the point: were its
-        // memory not put back, it would be further each round.
-        ensure!(
-            now.count <= then.count + 100,
-            "round {round}: the process counts on from {}, not {}",
-            now.count,
-            then.count
-        );
-        ensure!(
-            ran(&machine, "cat /etc/hostname").await? == hostname,
-            "round {round}: a file of the image is not what it was"
-        );
-        if round % 100 == 0 {
-            eprintln!("{round} of {rounds} clean");
-        }
-    }
-    ensure!(
-        vmm == bed::process(&bed.machine),
-        "the machine changed its process"
-    );
-    bed.client.point(&point.id).remove().await?;
-    pages.sort_unstable();
-    Ok(serde_json::json!({
-        "rounds": rounds,
-        "clean": rounds,
-        "written_mib": writes,
-        "vmm_process": vmm.map_or("not seen from here", |_| "the same throughout"),
-        "pages_median": pages.get(pages.len() / 2),
-        "held_still_ms": held.said(),
-        "call_ms": calls.said(),
-        "until_first_exec_ms": first.said(),
-    }))
-}
-
-async fn rates(bed: &Bed, span: Duration) -> Result<serde_json::Value> {
-    let machine = bed.client.machine(&bed.machine);
-    let point = machine.capture().name("rewind-bench").wait().await?;
-    let mut fresh = Times::new();
-    let from = Instant::now();
-    while from.elapsed() < span {
-        let begun = Instant::now();
-        let made = bed.fresh(&point.id).await?;
-        ran(&made, "true").await?;
-        bed::gone(&made).await?;
-        fresh.took(begun.elapsed());
-    }
-    let fresh_rate = fresh.len() as f64 / from.elapsed().as_secs_f64();
-    let mut rewinds = Times::new();
-    let from = Instant::now();
-    while from.elapsed() < span {
-        let begun = Instant::now();
-        machine.rewind().await?;
-        ran(&machine, "true").await?;
-        rewinds.took(begun.elapsed());
-    }
-    let rewind_rate = rewinds.len() as f64 / from.elapsed().as_secs_f64();
-    bed.client.point(&point.id).remove().await?;
-    Ok(serde_json::json!({
-        "seconds_each": span.as_secs(),
-        "start_from_a_point": { "per_second": fresh_rate, "ms": fresh.said() },
-        "rewind": { "per_second": rewind_rate, "ms": rewinds.said() },
-    }))
 }

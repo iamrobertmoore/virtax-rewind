@@ -91,13 +91,13 @@ impl Case {
                 points.push(point().await?);
                 machine.add_net(&bed.network).await?;
                 until(&machine, "[ $(ls -d /sys/class/net/eth* | wc -l) = 2 ]").await?;
-                ""
+                "devices then and has"
             }
             Self::ProcessorsSince => {
                 points.push(point().await?);
                 machine.add_cpus(1).await?;
                 until(&machine, "[ $(grep -c ^processor /proc/cpuinfo) = 3 ]").await?;
-                ""
+                "no longer built as it was then"
             }
             Self::MemorySince => {
                 points.push(point().await?);
@@ -108,7 +108,7 @@ impl Case {
                     had.trim()
                 );
                 until(&machine, &more).await?;
-                ""
+                "memory was resized since"
             }
             Self::Stopped => {
                 points.push(point().await?);
