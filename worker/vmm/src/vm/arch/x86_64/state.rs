@@ -14,6 +14,11 @@ use crate::proto::saved;
 const CHUNK: usize = 128;
 const TSC: u32 = 0x10;
 const TSC_DEADLINE: u32 = 0x6e0;
+/// MSR_KVM_ASYNC_PF_EN: how a guest takes page faults KVM serves meanwhile.
+const ASYNC_PF: u32 = 0x4b56_4d02;
+/// MSR_KVM_WALL_CLOCK and its newer number: a write of either has KVM write
+/// the hour the machine was started at into its memory.
+const WALL_CLOCK: [u32; 2] = [0x11, 0x4b56_4d00];
 const CHIPS: [u32; 3] = [
     KVM_IRQCHIP_PIC_MASTER,
     KVM_IRQCHIP_PIC_SLAVE,
@@ -290,6 +295,41 @@ pub fn restore_processor(
     vcpu.set_cpuid2(&cpuid)
         .context("this host does not take the machine's CPUID")?;
     count_as(vcpu, saved)?;
+    set_registers(vcpu, saved)?;
+    set_msrs(vcpu, saved, |_| true)?;
+    set_events(vcpu, saved)
+}
+
+/// Puts a processor that ran on back to `saved`, a state it had earlier in
+/// this very machine: what never changes while a processor lives (its CPUID,
+/// the rate of its TSC) stays, and its clocks are put back by [`run_on`],
+/// from [`Still::of_state`], once every processor is.
+pub fn rewind_processor(vcpu: &VcpuFd, saved: &saved::Processor) -> anyhow::Result<()> {
+    // The page faults KVM still brings in for what the machine did since are
+    // ones it never had: with them off KVM forgets them, and the MSR's own
+    // value is set again below.
+    if saved.msrs.iter().any(|msr| msr.index == ASYNC_PF) {
+        write_msrs(
+            vcpu,
+            &[kvm_msr_entry {
+                index: ASYNC_PF,
+                ..Default::default()
+            }],
+        )?;
+    }
+    set_registers(vcpu, saved)?;
+    // KVM works a local APIC's processor priority out as it takes the APIC,
+    // by the count of interrupts in service it kept from before, and only
+    // then counts those anew (kvm_apic_set_state): on a processor that ran on,
+    // the first set leaves a priority of the time given up, the second not.
+    set_apic(vcpu, saved)?;
+    set_msrs(vcpu, saved, |index| {
+        index != TSC && index != TSC_DEADLINE && !WALL_CLOCK.contains(&index)
+    })?;
+    set_events(vcpu, saved)
+}
+
+fn set_registers(vcpu: &VcpuFd, saved: &saved::Processor) -> anyhow::Result<()> {
     vcpu.set_mp_state(read(&saved.mp_state, "processor state")?)
         .context("this host does not take the machine's processor state")?;
     vcpu.set_regs(&read(&saved.regs, "registers")?)
@@ -304,11 +344,23 @@ pub fn restore_processor(
         .context("this host does not take the machine's extended control registers")?;
     vcpu.set_debug_regs(&read(&saved.debug_regs, "debug registers")?)
         .context("this host does not take the machine's debug registers")?;
+    set_apic(vcpu, saved)
+}
+
+fn set_apic(vcpu: &VcpuFd, saved: &saved::Processor) -> anyhow::Result<()> {
     vcpu.set_lapic(&read(&saved.lapic, "local APIC")?)
-        .context("this host does not take the machine's local APIC")?;
+        .context("this host does not take the machine's local APIC")
+}
+
+fn set_msrs(
+    vcpu: &VcpuFd,
+    saved: &saved::Processor,
+    which: impl Fn(u32) -> bool,
+) -> anyhow::Result<()> {
     let mut msrs: Vec<_> = saved
         .msrs
         .iter()
+        .filter(|msr| which(msr.index))
         .map(|msr| kvm_msr_entry {
             index: msr.index,
             data: msr.data,
@@ -320,6 +372,10 @@ pub fn restore_processor(
         TSC_DEADLINE => 2,
         _ => 1,
     });
+    write_msrs(vcpu, &msrs)
+}
+
+fn write_msrs(vcpu: &VcpuFd, msrs: &[kvm_msr_entry]) -> anyhow::Result<()> {
     for chunk in msrs.chunks(CHUNK) {
         let wrapped = Msrs::from_entries(chunk).map_err(|error| anyhow::anyhow!("{error:?}"))?;
         let written = vcpu
@@ -332,6 +388,10 @@ pub fn restore_processor(
             );
         }
     }
+    Ok(())
+}
+
+fn set_events(vcpu: &VcpuFd, saved: &saved::Processor) -> anyhow::Result<()> {
     let mut events: kvm_vcpu_events = read(&saved.events, "pending events")?;
     nmi_cut_short(&mut events);
     vcpu.set_vcpu_events(&events)
@@ -358,6 +418,40 @@ struct Held {
     tsc: u64,
     deadline: u64,
     offset: u64,
+}
+
+impl Still {
+    /// The clocks of `state`, a state this very machine had earlier, as
+    /// [`run_on`] puts them back: `vcpus` are its processors the state has,
+    /// in the state's order, each still at the TSC offset it runs at. All of
+    /// them go back by what the first one's TSC counted since, as they do
+    /// after a pause.
+    pub fn of_state(state: &saved::State, vcpus: &[&VcpuFd]) -> anyhow::Result<Self> {
+        let chips = state.chips.as_ref().context("the state has no clock")?;
+        let clock = read(&chips.clock, "clock")?;
+        let processors = vcpus
+            .iter()
+            .zip(&state.processors)
+            .map(|(vcpu, saved)| {
+                let msr = |index| {
+                    saved
+                        .msrs
+                        .iter()
+                        .find(|msr| msr.index == index)
+                        .map(|msr| msr.data)
+                };
+                let mut offset = 0;
+                tsc_offset(vcpu, GET_DEVICE_ATTR, &mut offset)
+                    .context("cannot read a processor's TSC offset")?;
+                Ok(Held {
+                    tsc: msr(TSC).context("the state has no TSC")?,
+                    deadline: msr(TSC_DEADLINE).unwrap_or(0),
+                    offset,
+                })
+            })
+            .collect::<anyhow::Result<_>>()?;
+        Ok(Self { clock, processors })
+    }
 }
 
 /// KVM_SET_DEVICE_ATTR and KVM_GET_DEVICE_ATTR, each _IOW(KVMIO, 0xe1 and

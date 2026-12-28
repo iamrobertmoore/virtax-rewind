@@ -334,6 +334,9 @@ pub struct Transport {
     /// Whether the device needs a reset because its driver set DRIVER_OK
     /// again without one: its status is restored as it is.
     started_again: bool,
+    /// Whether the device was put back to a state it had before, and is not
+    /// started from it yet: held, it starts at the thaw as from that state.
+    rewound: bool,
 }
 
 /// Whether a driver's `queue` can be handed to its device: inside the
@@ -472,6 +475,7 @@ impl Transport {
             ending: Ending::default(),
             begun: false,
             started_again: false,
+            rewound: false,
         })
     }
 
@@ -774,6 +778,7 @@ impl Transport {
         let ended = self.backend.reset();
         self.ending = std::mem::take(&mut self.ending).and(ended);
         self.held = None;
+        self.rewound = false;
         self.lost = false;
         self.unjoined = false;
         self.unusable = false;
@@ -830,14 +835,22 @@ impl Transport {
         let Some(positions) = self.held.take() else {
             return;
         };
-        match self.start(Activated::AfterPause, &positions) {
+        let activated = match self.rewound {
+            true => Activated::FromState,
+            false => Activated::AfterPause,
+        };
+        match self.start(activated, &positions) {
             Ok(()) => {
                 self.lost = false;
-                if self.label.kind == saved::Kind::Block {
+                if self.rewound || self.label.kind == saved::Kind::Block {
                     self.announce();
                 }
+                self.rewound = false;
             }
-            Err(Unstarted::Queues(error)) => self.needs_reset(&error),
+            Err(Unstarted::Queues(error)) => {
+                self.rewound = false;
+                self.needs_reset(&error);
+            }
             Err(Unstarted::Backend(error)) => {
                 tracing::error!(error = format!("{error:#}"), device = %self.label.name, "a device cannot go on; it is lost until it can be had back");
                 self.held = Some(positions);
@@ -1013,7 +1026,69 @@ impl Transport {
         }
     }
 
+    /// Puts the device back to `device`, a state it had earlier in this very
+    /// machine, which is held. What serves it stays joined to it and is not
+    /// started: the thaw starts it, from the state's positions.
+    pub fn rewind(&mut self, device: &saved::Device) -> anyhow::Result<()> {
+        self.quiesce()?;
+        self.held = None;
+        self.lost = false;
+        self.unjoined = false;
+        let ran = device.transport.as_ref().is_some_and(|transport| {
+            transport.status & u32::from(DRIVER_OK | NEEDS_RESET) == u32::from(DRIVER_OK)
+        });
+        if !ran {
+            let ended = self.backend.reset();
+            self.ending = std::mem::take(&mut self.ending).and(ended);
+        }
+        let (positions, _) = self.set(device, Msix::rewind)?;
+        self.rewound = self.running();
+        self.held = self.rewound.then_some(positions);
+        Ok(())
+    }
+
     pub fn restore(&mut self, device: &saved::Device) -> anyhow::Result<()> {
+        let (positions, left_by_its_link) = self.set(device, Msix::restore)?;
+        let name = self.label.name.clone();
+        if self.running() {
+            match self.start(Activated::FromState, &positions) {
+                Ok(()) => {}
+                // Queues the driver set that cannot be taken up (as a driver
+                // could set them before writes were ignored once it started)
+                // leave the device needing a reset, and the machine comes back:
+                // otherwise the state could never be had back.
+                Err(Unstarted::Queues(error)) => {
+                    tracing::warn!(error = format!("{error:#}"), device = %name, "a device's saved queues cannot be taken up; it comes back needing a reset by its driver");
+                    self.unusable = true;
+                    self.status |= NEEDS_RESET;
+                    self.generation = self.generation.wrapping_add(1);
+                }
+                // A block its link left needing a reset, whose storage server
+                // is still out of reach: the machine comes back without it,
+                // and it is started once the server is back, as one whose
+                // driver's start found it so.
+                Err(Unstarted::Backend(error)) if left_by_its_link => {
+                    tracing::warn!(error = format!("{error:#}"), device = %name, "a block its link left needing a reset cannot be joined yet: the machine comes back, and the block is started once its storage server is back");
+                    self.status |= NEEDS_RESET;
+                    self.unjoined = true;
+                    self.backend.mend_later();
+                }
+                Err(Unstarted::Backend(error)) => {
+                    return Err(error.context(format!("{name} cannot go on")));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets the device as `device` has it, its interrupts by `interrupts`,
+    /// and starts nothing: where its queues stood, and whether it is a block
+    /// left needing a reset when its link went down.
+    fn set(
+        &mut self,
+        device: &saved::Device,
+        interrupts: fn(&Msix, &saved::Msix) -> anyhow::Result<()>,
+    ) -> anyhow::Result<(Vec<Option<Position>>, bool)> {
         let name = self.label.name.clone();
         anyhow::ensure!(
             device.kind() == self.label.kind && device.name == name,
@@ -1047,7 +1122,8 @@ impl Transport {
             tracing::warn!(device = %name, features = format!("{beyond:#x}"), "a saved device holds features its driver asked for and never had: they are left out");
         }
         self.config.restore(&device.config)?;
-        self.msix.restore(
+        interrupts(
+            &self.msix,
             device
                 .msix
                 .as_ref()
@@ -1108,35 +1184,7 @@ impl Transport {
         }
         self.unusable = self.status & (DRIVER_OK | NEEDS_RESET) == DRIVER_OK | NEEDS_RESET
             && self.queues_from(Activated::FromState, &positions).is_err();
-        if self.running() {
-            match self.start(Activated::FromState, &positions) {
-                Ok(()) => {}
-                // Queues the driver set that cannot be taken up (as a driver
-                // could set them before writes were ignored once it started)
-                // leave the device needing a reset, and the machine comes back:
-                // otherwise the state could never be had back.
-                Err(Unstarted::Queues(error)) => {
-                    tracing::warn!(error = format!("{error:#}"), device = %name, "a device's saved queues cannot be taken up; it comes back needing a reset by its driver");
-                    self.unusable = true;
-                    self.status |= NEEDS_RESET;
-                    self.generation = self.generation.wrapping_add(1);
-                }
-                // A block its link left needing a reset, whose storage server
-                // is still out of reach: the machine comes back without it,
-                // and it is started once the server is back, as one whose
-                // driver's start found it so.
-                Err(Unstarted::Backend(error)) if left_by_its_link => {
-                    tracing::warn!(error = format!("{error:#}"), device = %name, "a block its link left needing a reset cannot be joined yet: the machine comes back, and the block is started once its storage server is back");
-                    self.status |= NEEDS_RESET;
-                    self.unjoined = true;
-                    self.backend.mend_later();
-                }
-                Err(Unstarted::Backend(error)) => {
-                    return Err(error.context(format!("{name} cannot go on")));
-                }
-            }
-        }
-        Ok(())
+        Ok((positions, left_by_its_link))
     }
 }
 
@@ -1274,6 +1322,10 @@ impl Function for Transport {
 
     fn save(&mut self) -> anyhow::Result<saved::Device> {
         Self::save(self)
+    }
+
+    fn rewind(&mut self, device: &saved::Device) -> anyhow::Result<()> {
+        Self::rewind(self, device)
     }
 
     fn restore(&mut self, device: &saved::Device) -> anyhow::Result<()> {

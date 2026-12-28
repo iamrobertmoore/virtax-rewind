@@ -12,6 +12,7 @@ pub mod virtio;
 
 use std::fs::OpenOptions;
 use std::sync::{Arc, Mutex};
+use virtax_host_module::{Revert, Reverted};
 
 use anyhow::Context;
 use kvm_ioctls::{Kvm, VmFd};
@@ -138,6 +139,28 @@ pub enum Unresizable {
     Failed(#[from] std::io::Error),
 }
 
+/// What putting a machine back gave up, and what each step took, in
+/// microseconds.
+#[derive(Debug)]
+pub struct Rewound {
+    /// The pages the machine had written since: how many were given up, and
+    /// how many had the page of then copied over them.
+    pub pages: Reverted,
+    pub steps: Taken,
+}
+
+/// Why a machine was not put back to a state it had.
+#[derive(Debug, thiserror::Error)]
+pub enum NotRewound {
+    /// Nothing of the machine was changed: its resume carries it on as it was.
+    #[error("the machine cannot be put back where it is: {0:#}")]
+    Refused(anyhow::Error),
+    /// The machine was changed in part: it never runs again, and is to be
+    /// started from its point as any other.
+    #[error("the machine was put back only in part and cannot run: {0:#}")]
+    Torn(anyhow::Error),
+}
+
 pub struct Vm {
     processors: Processors,
     root: Arc<Mutex<pci::Root>>,
@@ -174,6 +197,18 @@ pub struct Vm {
     /// part inside puts its hour right. An efi machine's are never kept: its
     /// clocks run on through a pause, and its hour with them.
     still: Mutex<Option<arch::Still>>,
+    /// The serial port's line and what it writes to, for the port a rewind
+    /// makes anew.
+    interrupt: EventFd,
+    out: serial::Output,
+    giver: Arc<memory::Giver>,
+    boot: crate::fitting::Boot,
+    /// Whether the machine was put back to a state it had ([`Vm::rewind`])
+    /// and has not run since: its resume tells it so.
+    rewound: std::sync::atomic::AtomicBool,
+    /// Whether a rewind failed partway: the machine is neither what it was
+    /// nor what it had been, and never runs again.
+    torn: std::sync::atomic::AtomicBool,
     /// Whether the machine's processors are held paused: the connections to
     /// init count no silence of its while they are ([`crate::call`]).
     paused: tokio::sync::watch::Sender<bool>,
@@ -1396,8 +1431,8 @@ impl Built {
             routes,
             assets,
             serial,
-            interrupt: _,
-            out: _,
+            interrupt,
+            out,
             root,
             maker,
             connector,
@@ -1512,6 +1547,12 @@ impl Built {
         Ok(Vm {
             paused_us: std::sync::atomic::AtomicU64::new(0),
             still: Mutex::new(still),
+            interrupt,
+            out,
+            giver,
+            boot: fittings.boot,
+            rewound: std::sync::atomic::AtomicBool::new(false),
+            torn: std::sync::atomic::AtomicBool::new(false),
             paused,
             running,
             replugs,
@@ -1835,6 +1876,13 @@ impl Vm {
         paused
     }
 
+    /// Quiets the devices of the machine, paused: the requests its disks had
+    /// under way are answered once this returns, and none is taken until it
+    /// is resumed.
+    pub fn quiet(&self) -> anyhow::Result<()> {
+        lock(&self.root).quiesce_timed(&mut Vec::new())
+    }
+
     /// Lets the machine's processors run only `share` of the time; 1 lets
     /// them run freely again.
     pub fn throttle(&self, share: f64) {
@@ -1845,6 +1893,9 @@ impl Vm {
     /// link went down meanwhile is joined again; the names of those that
     /// cannot be had back, and the machine stays paused.
     pub fn resume(&self) -> Result<(), Vec<String>> {
+        if self.torn.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(vec!["the machine itself, whose rewind failed".to_owned()]);
+        }
         self.maker.joins.let_go();
         let lost = {
             let mut root = lock(&self.root);
@@ -1856,7 +1907,16 @@ impl Vm {
             self.maker.joins.hold();
             return Err(lost);
         }
-        if self.kernel
+        if self.rewound.load(std::sync::atomic::Ordering::SeqCst) {
+            match self.tell_rewound() {
+                Ok(()) => self
+                    .rewound
+                    .store(false, std::sync::atomic::Ordering::SeqCst),
+                Err(error) => tracing::warn!(
+                    "the machine runs on from its point without being told: {error:#}"
+                ),
+            }
+        } else if self.kernel
             && let Err(error) = self.tell_resumed()
         {
             tracing::warn!("the machine is resumed without its clock put right: {error:#}");
@@ -1906,6 +1966,182 @@ impl Vm {
             arch::tell_module(&self.vm).context("cannot tell the machine it was resumed")?;
         }
         Ok(())
+    }
+
+    /// Tells a machine put back to a state it had what one started from that
+    /// state is told: that it was carried on, with the host's clock and new
+    /// random bytes, so that what it draws is not what it drew before.
+    fn tell_rewound(&self) -> anyhow::Result<()> {
+        comeback::carried(&self.maker.guest)?;
+        let changed: Vec<usize> = lock(&self.root)
+            .stale()
+            .into_iter()
+            .filter(|(_, label)| label.kind == saved::Kind::Block)
+            .map(|(slot, _)| slot)
+            .collect();
+        for slot in changed {
+            lock(&self.root).config_changed(slot);
+        }
+        arch::tell(
+            &self.vm,
+            &self.hotplug,
+            &self.boot,
+            comeback::known(&self.maker.guest)?,
+        )
+        .context("cannot tell the machine it was put back")
+    }
+
+    /// Whether this machine, held, can be put back to `state` where it is:
+    /// asked before anything of it is touched.
+    fn rewinds(&self, state: &saved::State) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            arch::REWINDS,
+            "a machine of this architecture cannot be put back yet"
+        );
+        anyhow::ensure!(*self.paused.borrow(), "the machine runs");
+        anyhow::ensure!(
+            !self.torn.load(std::sync::atomic::Ordering::SeqCst),
+            "an earlier rewind failed partway"
+        );
+        self.giver.rewinds()?;
+        anyhow::ensure!(
+            state.architecture() == arch::ARCHITECTURE,
+            "the state is of another architecture"
+        );
+        anyhow::ensure!(
+            Shape::of_state(state)? == self.shape(),
+            "the machine is no longer built as it was then"
+        );
+        anyhow::ensure!(
+            !self.presence.any_removing(),
+            "a processor is being taken from the machine"
+        );
+        anyhow::ensure!(
+            state.processors.len() == present(state).len() && state.chips.is_some(),
+            "the state lacks a processor or the interrupt controllers"
+        );
+        anyhow::ensure!(
+            state
+                .legacy
+                .as_ref()
+                .is_some_and(|legacy| legacy.serial.is_some()),
+            "the state has no legacy devices"
+        );
+        let lost = self.lost();
+        anyhow::ensure!(
+            lost.is_empty(),
+            "the machine waits for {}",
+            lost.join(" and ")
+        );
+        lock(&self.root).rewinds(&state.devices)
+    }
+
+    /// Puts this machine, held still, back to `state`, one it had since the
+    /// memory below its own layer was last frozen: in place, by undoing only
+    /// what it wrote since, as `revert` says. Its processors, its devices and its memory are
+    /// then what they were; it stays held, and its resume starts its devices
+    /// from there. The storage under its disks is not touched: that they were
+    /// not written since is the caller's to know.
+    pub fn rewind(&self, state: &saved::State, revert: Revert) -> Result<Rewound, NotRewound> {
+        self.rewinds(state).map_err(NotRewound::Refused)?;
+        let mut steps: Taken = Vec::new();
+        lock(&self.root)
+            .quiesce_timed(&mut steps)
+            .map_err(NotRewound::Refused)?;
+        match self.put_back(state, revert, &mut steps) {
+            Ok(pages) => {
+                self.rewound
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(Rewound { pages, steps })
+            }
+            Err(error) => {
+                self.torn.store(true, std::sync::atomic::Ordering::SeqCst);
+                Err(NotRewound::Torn(error))
+            }
+        }
+    }
+
+    fn put_back(
+        &self,
+        state: &saved::State,
+        revert: Revert,
+        steps: &mut Taken,
+    ) -> anyhow::Result<Reverted> {
+        let mut last = std::time::Instant::now();
+        let mut mark = |step: &str| {
+            steps.push((step.to_owned(), last.elapsed().as_micros()));
+            last = std::time::Instant::now();
+        };
+        let legacy = state
+            .legacy
+            .as_ref()
+            .context("the state has no legacy devices")?;
+        let chips = state
+            .chips
+            .as_ref()
+            .context("the state has no interrupt controllers")?;
+        // The memory first: a device whose place in its ring the state does
+        // not have reads it there.
+        #[cfg(feature = "testing")]
+        let kept = testing::keep_a_page(&self.maker.guest);
+        let pages = self.giver.rewind(revert)?;
+        #[cfg(feature = "testing")]
+        testing::put_the_page_back(&self.maker.guest, kept);
+        mark("memory");
+        let ending = {
+            let mut root = lock(&self.root);
+            #[cfg(feature = "testing")]
+            let devices = &testing::a_queue_as_it_is(&state.devices, &mut root)?;
+            #[cfg(not(feature = "testing"))]
+            let devices = &state.devices;
+            root.rewind(devices, &state.owed)?;
+            root.set_address(legacy.pci_address);
+            root.ending()
+        };
+        ending.end();
+        self.hotplug.rewind();
+        self.presence.rewind();
+        {
+            let mut clock = lock(&self.clock);
+            clock.set_index(u8::try_from(legacy.clock_index)?);
+            clock.set_setting(legacy.clock_setting);
+        }
+        lock(&self.timer).set_count(legacy.timer);
+        mark("devices");
+        arch::restore_chips(&self.vm, &self.irqchip, chips)?;
+        let port = serial::Port::restore(
+            legacy
+                .serial
+                .as_ref()
+                .context("the state has no serial port")?,
+            self.interrupt.try_clone()?,
+            self.out.clone(),
+        )?;
+        *lock(&self.serial) = port;
+        mark("chips");
+        let there = present(state);
+        let still = self.with_vcpus(|vm, vcpus| {
+            let mut ours = Vec::with_capacity(there.len());
+            for (id, saved) in there.iter().zip(&state.processors) {
+                let vcpu = *vcpus
+                    .get(*id)
+                    .with_context(|| format!("the machine has no processor {id}"))?;
+                #[cfg(feature = "testing")]
+                let saved = &testing::a_register_as_it_is(saved, vcpu, &self.host)?;
+                arch::rewind_processor(vcpu, saved).with_context(|| format!("processor {id}"))?;
+                ours.push(vcpu);
+            }
+            let still = arch::Still::of_state(state, &ours)?;
+            arch::run_on(vm, &ours, &still)?;
+            // Of every processor the machine has room for, as the pause reads
+            // them and the resume puts them back.
+            arch::still(vm, vcpus)
+        })?;
+        if self.kernel {
+            *lock(&self.still) = Some(still);
+        }
+        mark("processors");
+        Ok(pages)
     }
 
     pub fn save(&self) -> anyhow::Result<saved::State> {
@@ -2057,6 +2293,119 @@ mod reached {
                 memory: 3 << 30
             }
         );
+    }
+}
+
+/// For the vmm's own tests: what a rewind is made to leave undone, one thing
+/// each, so that a test sees whether what looks a rewound machine over finds
+/// it; and the machine's memory, to look over.
+#[cfg(feature = "testing")]
+pub mod testing {
+    use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+
+    use vm_memory::{Bytes, GuestAddress, GuestMemoryMmap};
+
+    use super::pci::Root;
+    use super::{arch, saved};
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[repr(u8)]
+    pub enum Undone {
+        Nothing = 0,
+        /// The page at [`leave`]'s address keeps what the machine wrote.
+        Page = 1,
+        /// The first processor that differs keeps one general register.
+        Register = 2,
+        /// The first running device keeps its place in one of its queues.
+        Queue = 3,
+    }
+
+    static LEFT: AtomicU8 = AtomicU8::new(0);
+    static AT: AtomicU64 = AtomicU64::new(0);
+    static PLANTED: AtomicBool = AtomicBool::new(false);
+
+    /// Whether a rewind since the last [`leave`] left what it was told to: not
+    /// one that found it the same as it was then.
+    pub fn planted() -> bool {
+        PLANTED.load(Ordering::SeqCst)
+    }
+
+    /// The next rewinds leave `undone` undone; `page` is where a page is left.
+    pub fn leave(undone: Undone, page: u64) {
+        AT.store(page, Ordering::SeqCst);
+        PLANTED.store(false, Ordering::SeqCst);
+        LEFT.store(undone as u8, Ordering::SeqCst);
+    }
+
+    fn left(undone: Undone) -> bool {
+        LEFT.load(Ordering::SeqCst) == undone as u8
+    }
+
+    pub(super) fn keep_a_page(memory: &GuestMemoryMmap) -> Option<Vec<u8>> {
+        left(Undone::Page).then(|| {
+            let mut page = vec![0; 4096];
+            memory
+                .read_slice(&mut page, GuestAddress(AT.load(Ordering::SeqCst)))
+                .expect("the page is the machine's");
+            page
+        })
+    }
+
+    pub(super) fn put_the_page_back(memory: &GuestMemoryMmap, kept: Option<Vec<u8>>) {
+        if let Some(page) = kept {
+            memory
+                .write_slice(&page, GuestAddress(AT.load(Ordering::SeqCst)))
+                .expect("the page is the machine's");
+            PLANTED.store(true, Ordering::SeqCst);
+        }
+    }
+
+    pub(super) fn a_register_as_it_is(
+        saved: &saved::Processor,
+        vcpu: &kvm_ioctls::VcpuFd,
+        host: &arch::Host,
+    ) -> anyhow::Result<saved::Processor> {
+        let mut saved = saved.clone();
+        if left(Undone::Register) && !planted() {
+            let now = arch::save_processor(vcpu, host)?;
+            let other = saved
+                .regs
+                .chunks_mut(8)
+                .zip(now.regs.chunks(8))
+                .find(|(then, now)| then != now);
+            if let Some((then, now)) = other {
+                then.copy_from_slice(now);
+                PLANTED.store(true, Ordering::SeqCst);
+            }
+        }
+        Ok(saved)
+    }
+
+    pub(super) fn a_queue_as_it_is(
+        devices: &[saved::Device],
+        root: &mut Root,
+    ) -> anyhow::Result<Vec<saved::Device>> {
+        let mut devices = devices.to_vec();
+        if left(Undone::Queue) {
+            let now = root.save()?;
+            let moved = devices
+                .iter_mut()
+                .zip(&now)
+                .filter_map(|(then, now)| Some((then.transport.as_mut()?, now.transport.as_ref()?)))
+                .flat_map(|(then, now)| then.queues.iter_mut().zip(&now.queues))
+                .find(|(then, now)| then.position != now.position && now.position.is_some());
+            if let Some((then, now)) = moved {
+                then.position = now.position;
+                PLANTED.store(true, Ordering::SeqCst);
+            }
+        }
+        Ok(devices)
+    }
+
+    impl super::Vm {
+        pub fn memory_for_tests(&self) -> &GuestMemoryMmap {
+            &self.maker.guest
+        }
     }
 }
 

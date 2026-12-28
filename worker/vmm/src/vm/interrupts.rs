@@ -556,6 +556,24 @@ impl Msix {
         }
     }
 
+    /// Restores the vectors of a device that ran on since `saved` was taken:
+    /// what was raised since on a vector that could not be delivered is
+    /// forgotten with the rest of what it did.
+    pub fn rewind(&self, saved: &saved::Msix) -> anyhow::Result<()> {
+        {
+            let state = lock(&self.state);
+            for (vector, _) in self
+                .vectors
+                .iter()
+                .zip(&state.wired)
+                .filter(|(_, wired)| !**wired)
+            {
+                raised(&vector.event);
+            }
+        }
+        self.restore(saved)
+    }
+
     pub fn restore(&self, saved: &saved::Msix) -> anyhow::Result<()> {
         let mut guard = lock(&self.state);
         let state = &mut *guard;

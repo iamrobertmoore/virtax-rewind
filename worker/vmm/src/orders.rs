@@ -10,6 +10,7 @@ use tokio_stream::wrappers::{BroadcastStream, WatchStream};
 use tokio_stream::{Stream, StreamExt};
 use tokio_util::sync::CancellationToken;
 use tonic::{Code, Request, Response, Status, Streaming};
+use virtax_host_module::Revert;
 use virtax_machine::{
     Bytes, CannotSave, CannotStart, Machine, Most, NoBootBlock, OverMost, Phase, WrongPhase,
 };
@@ -21,7 +22,8 @@ use crate::proto::{self, vmm_server};
 use crate::storage::Storage;
 use crate::vm::bus::lock;
 use crate::vm::{
-    Backing, Beginning, Ending, NotRestored, Prepared, Room, Setup, Shape, Unresizable, Vm,
+    Backing, Beginning, Ending, NotRestored, NotRewound, Prepared, Room, Setup, Shape, Unresizable,
+    Vm,
 };
 
 const CONSOLE_BACKLOG: usize = 4096;
@@ -347,6 +349,24 @@ fn cannot_save(why: String) -> Status {
         format!("{}: {why}", CannotSave { why: why.clone() }),
         "virtax.machine.CannotSave",
         &virtax_machine::proto::CannotSave { why },
+    )
+}
+
+fn not_rewound(why: String) -> Status {
+    failure(
+        Code::FailedPrecondition,
+        format!("the machine cannot be put back where it is: {why}"),
+        "virtax.vmm.NotRewound",
+        &proto::NotRewound { why },
+    )
+}
+
+fn torn(why: String) -> Status {
+    failure(
+        Code::Aborted,
+        format!("the machine was put back only in part, and does not run again here: {why}"),
+        "virtax.vmm.Torn",
+        &proto::Torn { why },
     )
 }
 
@@ -1462,9 +1482,10 @@ impl vmm_server::Vmm for Orders {
 
     async fn pause(
         &self,
-        _request: Request<proto::PauseRequest>,
+        request: Request<proto::PauseRequest>,
     ) -> Result<Response<proto::Busy>, Status> {
-        self.blocking(|shared| {
+        let quiet = request.into_inner().quiet;
+        self.blocking(move |shared| {
             let mut holding = lock(&shared.holding);
             let Holding::Busy(held) = &mut *holding else {
                 return Err(unoccupied());
@@ -1482,6 +1503,12 @@ impl vmm_server::Vmm for Orders {
                 tracing::info!(machine = %held.machine.id, "the machine is not paused: one of its processors ended, and the machine with it");
                 let _ = vm.resume();
                 return Err(ending());
+            }
+            if quiet && let Err(error) = vm.quiet() {
+                // It holds: whoever asked resumes it, as after any pause.
+                held.phase = Phase::Paused;
+                shared.publish(&holding);
+                return Err(cannot_save(format!("{error:#}")));
             }
             held.phase = Phase::Paused;
             let reply = busy(held);
@@ -1514,6 +1541,72 @@ impl vmm_server::Vmm for Orders {
             let reply = busy(held);
             shared.publish(&holding);
             Ok(Response::new(reply))
+        })
+        .await
+    }
+
+    async fn rewind(
+        &self,
+        request: Request<proto::RewindRequest>,
+    ) -> Result<Response<proto::Rewound>, Status> {
+        let request = request.into_inner();
+        let revert = match request.undo() {
+            proto::rewind_request::Undo::Copy => Revert::Copy,
+            proto::rewind_request::Undo::Drop => Revert::Drop,
+        };
+        self.blocking(move |shared| {
+            let mut holding = lock(&shared.holding);
+            let Holding::Busy(held) = &mut *holding else {
+                return Err(unoccupied());
+            };
+            if held.ending {
+                return Err(ending());
+            }
+            if held.phase != Phase::Paused {
+                return Err(wrong_phase(held.phase));
+            }
+            let started = std::time::Instant::now();
+            let state = crate::saved::decode(&request.state)
+                .map_err(|error| not_rewound(format!("the state cannot be read: {error}")))?;
+            // What the machine sees of its assets is a file, not its memory:
+            // one put there since would stay.
+            let seen = match held.shown(&shared.assets).map_err(unshown)? {
+                Some(shown) => shown.seen(&shared.assets).map_err(unseen)?.0.to_string(),
+                None => String::new(),
+            };
+            if seen != state.assets {
+                return Err(not_rewound(format!(
+                    "it sees the assets {seen:?} now and saw {:?} then",
+                    state.assets
+                )));
+            }
+            let decoded = started.elapsed().as_micros();
+            let Some(vm) = &held.vm else {
+                return Err(wrong_phase(held.phase));
+            };
+            let rewound = vm.rewind(&state, revert).map_err(|not| match not {
+                NotRewound::Refused(why) => not_rewound(format!("{why:#}")),
+                NotRewound::Torn(why) => torn(format!("{why:#}")),
+            })?;
+            let steps: Vec<String> = rewound
+                .steps
+                .iter()
+                .map(|(step, us)| format!("{step}={us}"))
+                .collect();
+            tracing::info!(
+                machine = %held.machine.id,
+                dropped = rewound.pages.dropped,
+                copied = rewound.pages.copied,
+                total_us = started.elapsed().as_micros(),
+                decoded_us = decoded,
+                steps_us = steps.join(" "),
+                "the machine is put back in place"
+            );
+            Ok(Response::new(proto::Rewound {
+                busy: Some(busy(held)),
+                dropped: rewound.pages.dropped,
+                copied: rewound.pages.copied,
+            }))
         })
         .await
     }

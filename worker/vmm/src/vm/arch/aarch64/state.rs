@@ -235,6 +235,16 @@ pub struct Still {
     counter: u64,
 }
 
+impl Still {
+    pub fn of_state(_state: &saved::State, _vcpus: &[&VcpuFd]) -> anyhow::Result<Self> {
+        anyhow::bail!("an arm64 machine is not rewound where it is yet")
+    }
+}
+
+pub fn rewind_processor(_vcpu: &VcpuFd, _saved: &saved::Processor) -> anyhow::Result<()> {
+    anyhow::bail!("an arm64 machine is not rewound where it is yet")
+}
+
 pub fn still(_vm: &VmFd, vcpus: &[&VcpuFd]) -> anyhow::Result<Still> {
     let first = vcpus.first().context("the machine has no processor")?;
     let mut value = [0u8; 8];

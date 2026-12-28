@@ -74,6 +74,19 @@ impl Presence {
         }
     }
 
+    /// Forgets that the machine has yet to see a processor come, as it was
+    /// put back to a state it had with the processors it has now.
+    pub fn rewind(&self) {
+        for flag in lock(&self.flags).iter_mut() {
+            *flag &= !(INSERTING | REMOVING);
+        }
+    }
+
+    /// Whether the host is taking any processor away.
+    pub fn any_removing(&self) -> bool {
+        lock(&self.flags).iter().any(|flags| flags & ASKED != 0)
+    }
+
     /// Each processor, whether the machine is given it.
     pub fn given_all(&self) -> Vec<bool> {
         lock(&self.flags)

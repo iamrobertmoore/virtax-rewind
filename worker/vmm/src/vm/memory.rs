@@ -6,7 +6,7 @@ use anyhow::Context;
 use kvm_bindings::kvm_userspace_memory_region;
 use kvm_ioctls::VmFd;
 use vhost::VhostUserMemoryRegionInfo;
-use virtax_host_module::{Memory, MemoryName};
+use virtax_host_module::{Memory, MemoryName, Revert, Reverted};
 use vm_memory::mmap::MmapRegion;
 use vm_memory::{
     FileOffset, GuestAddress, GuestMemoryBackend, GuestMemoryMmap, GuestMemoryRegion,
@@ -65,6 +65,36 @@ impl Giver {
                 .context("the machine's memory cannot be sealed before it runs")?;
         }
         Ok(())
+    }
+
+    /// Whether the memory can be put back to what it held when its layer
+    /// below was last frozen.
+    pub fn rewinds(&self) -> anyhow::Result<()> {
+        match self {
+            Self::Release(_) => Ok(()),
+            Self::Punch(_) => anyhow::bail!("its memory is not of the host module"),
+        }
+    }
+
+    /// Undoes every page the machine wrote since the layer below its own was
+    /// frozen, so that its memory is what it was then: how many pages were
+    /// given up and how many copied over. A host module from before it had a
+    /// call for this gives them all up, looking at every page there is.
+    pub fn rewind(&self, revert: Revert) -> anyhow::Result<Reverted> {
+        self.rewinds()?;
+        let Self::Release(memory) = self else {
+            return Ok(Reverted::default());
+        };
+        match memory.revert(None, revert) {
+            Ok(reverted) => Ok(reverted?),
+            Err(error) if error.raw_os_error() == Some(libc::ENOTTY) => Ok(Reverted {
+                dropped: memory
+                    .release(0, memory.size().0 / PAGE)
+                    .context("the host module cannot give up what the machine wrote")?,
+                copied: 0,
+            }),
+            Err(error) => Err(error).context("the host module cannot undo what the machine wrote"),
+        }
     }
 
     pub fn give_back(&self, offset: u64, length: u64) -> u64 {

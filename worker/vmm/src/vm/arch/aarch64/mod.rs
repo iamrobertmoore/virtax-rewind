@@ -46,7 +46,7 @@ mod machine {
     pub use super::shown::{NotShown, Shown};
     pub use super::state::{
         Host, Still, msrs_carried, msrs_here, processor_as, restore_chips, restore_processor,
-        run_on, save_chips, save_processor, shown_here, shown_saved, still,
+        rewind_processor, run_on, save_chips, save_processor, shown_here, shown_saved, still,
     };
     use super::{boot as loading, cpu, gic, gic_v2, layout, psci, v2m};
     use crate::fitting::{Boot, InterruptController};
@@ -86,6 +86,9 @@ mod machine {
     /// ITS cannot yet translate is lost (arm-vgic-its.rst, ITS Restore
     /// Sequence: irqfds last).
     pub const CHIPS_BEFORE_DEVICES: bool = true;
+    /// Whether a machine can be put back to a state it had where it is: not
+    /// here yet, where a GIC that ran on would have to be put back too.
+    pub const REWINDS: bool = false;
     pub const SERIAL_INTERRUPT: u32 = layout::SERIAL_SPI;
     pub const EVENT_INTERRUPT: u32 = line(layout::EVENT_SPI);
     pub const HOTPLUG: u64 = layout::HOTPLUG;

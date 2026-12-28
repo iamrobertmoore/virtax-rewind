@@ -1,0 +1,957 @@
+//! A machine put back to a state it had, where it is, looked over whole: every
+//! byte of its memory, every field of its state, its disk, its net and what it
+//! sees from inside; and what that takes beside starting another machine from
+//! the same state.
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::os::unix::fs::FileExt;
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+use tonic::transport::Server;
+use tonic::{Request, Response, Status};
+use virtax_host_module::{Control, MemoryLayerName, MemoryName, Region, Revert};
+use virtax_machine::{
+    Block, BlockName, Blocks, Boot, By, Bytes, Machine, MachineAddress, MachineId, Most, Net,
+    NetName, VolumeName,
+};
+use virtax_storage::storage_server::{self, StorageServer};
+use virtax_storage::vhost;
+use virtax_storage::{AttachAnswer, AttachRequest, DetachAnswer, DetachRequest};
+use virtax_vmm::fitting::{self, Fittings, Largest, Tap, TapName};
+use virtax_vmm::proto::saved;
+use virtax_vmm::storage::Storage;
+use virtax_vmm::vm::testing::{Undone, leave, planted};
+use virtax_vmm::vm::{Backing, Beginning, Ending, Setup, Vm};
+use vm_memory::{GuestAddress, GuestMemoryBackend, GuestMemoryRegion};
+
+const UP: &str = "virtax-guest: up";
+/// The disk is mounted read-only and what the machine writes goes to memory,
+/// as a machine whose disk is not to be undone has it.
+const COMMAND_LINE: &str =
+    "console=ttyS0 root=/dev/vda ro init=/init panic=-1 virtax_address=10.99.0.2";
+const PAGE: usize = 4096;
+
+fn wanted(name: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"))
+}
+
+fn number(name: &str, otherwise: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(otherwise)
+}
+
+struct FileBlock {
+    file: Arc<File>,
+    size: u64,
+}
+
+impl vhost::Block for FileBlock {
+    type Error = std::io::Error;
+
+    fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn read(&self, at: u64, into: &mut [u8]) -> std::io::Result<()> {
+        self.file.read_exact_at(into, at)
+    }
+
+    fn write(&self, at: u64, data: &[u8]) -> std::io::Result<()> {
+        self.file.write_all_at(data, at)
+    }
+
+    fn write_zeroes(&self, at: u64, len: u64) -> std::io::Result<()> {
+        let zeroes = vec![0u8; usize::try_from(len).map_err(std::io::Error::other)?];
+        self.file.write_all_at(&zeroes, at)
+    }
+
+    fn discard(&self, _at: u64, _len: u64) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn flush(&self) -> std::io::Result<()> {
+        self.file.sync_data()
+    }
+}
+
+struct Plenty;
+
+impl vhost::Room for Plenty {
+    fn free(&self) -> std::io::Result<vhost::Free> {
+        Ok(vhost::Free {
+            free: 1 << 40,
+            total: 1 << 40,
+        })
+    }
+}
+
+/// A storage server that serves each of its volumes from a file, on the
+/// socket the vmm looks for it at, once attached.
+#[derive(Clone)]
+struct Served {
+    files: Arc<BTreeMap<String, Arc<File>>>,
+    vhost: PathBuf,
+    watcher: Arc<vhost::Watcher>,
+    listening: Arc<Mutex<BTreeMap<String, ()>>>,
+}
+
+impl Served {
+    fn listen(&self, volume: &str) {
+        let socket = virtax_vmm::storage::socket(&self.vhost, &VolumeName::from(volume));
+        let _ = std::fs::remove_file(&socket);
+        let listener = UnixListener::bind(&socket).expect("the stand-in listens");
+        let file = self.files[volume].clone();
+        let size = file.metadata().expect("the disk is there").len();
+        let (watcher, volume) = (self.watcher.clone(), volume.to_owned());
+        std::thread::spawn(move || {
+            while let Ok((stream, _)) = listener.accept() {
+                let block = Arc::new(FileBlock {
+                    file: file.clone(),
+                    size,
+                });
+                let mapped = Arc::new(vhost::Mapped::default());
+                let around = vhost::Around {
+                    channel: &vhost::Channel::default(),
+                    watcher: &watcher,
+                    volume: &volume,
+                    mapped: &mapped,
+                };
+                let _ = vhost::serve(stream, block, [7; vhost::ID_BYTES], 2, around);
+            }
+        });
+    }
+}
+
+#[tonic::async_trait]
+impl storage_server::Storage for Served {
+    async fn attach(
+        &self,
+        request: Request<AttachRequest>,
+    ) -> Result<Response<AttachAnswer>, Status> {
+        let volume = request.into_inner().volume;
+        if !self.files.contains_key(&volume) {
+            return Err(Status::not_found("no such volume"));
+        }
+        let first = self
+            .listening
+            .lock()
+            .expect("the lock is not poisoned")
+            .insert(volume.clone(), ())
+            .is_none();
+        if first {
+            let served = self.clone();
+            let named = volume.clone();
+            tokio::task::spawn_blocking(move || served.listen(&named))
+                .await
+                .expect("the try is set up");
+        }
+        Ok(Response::new(AttachAnswer {
+            attached: volume,
+            ..Default::default()
+        }))
+    }
+
+    async fn detach(
+        &self,
+        request: Request<DetachRequest>,
+    ) -> Result<Response<DetachAnswer>, Status> {
+        Ok(Response::new(DetachAnswer {
+            detached: request.into_inner().volume,
+            ..Default::default()
+        }))
+    }
+}
+
+#[derive(Clone)]
+struct Console(Arc<Mutex<String>>);
+
+impl Console {
+    fn open() -> (Self, virtax_vmm::vm::serial::Output) {
+        let (out, mut written) = virtax_vmm::vm::serial::output();
+        let seen = Arc::new(Mutex::new(String::new()));
+        let filling = seen.clone();
+        tokio::spawn(async move {
+            while let Some(bytes) = written.recv().await {
+                filling
+                    .lock()
+                    .expect("the lock is not poisoned")
+                    .push_str(&String::from_utf8_lossy(&bytes));
+            }
+        });
+        (Self(seen), out)
+    }
+
+    async fn wait(&self, wanted: &str) {
+        let until = Instant::now() + Duration::from_secs(60);
+        while !self
+            .0
+            .lock()
+            .expect("the lock is not poisoned")
+            .contains(wanted)
+        {
+            if Instant::now() >= until {
+                let seen = self.0.lock().expect("the lock is not poisoned").clone();
+                let tail: String = seen
+                    .chars()
+                    .rev()
+                    .take(3000)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
+                panic!("the machine never said {wanted:?}; its console ends with:\n{tail}");
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+async fn type_line(vm: &Vm, line: &str) {
+    let line = format!("{line}\n");
+    let mut rest = line.as_bytes();
+    while !rest.is_empty() {
+        rest = &rest[vm.type_in(rest)..];
+        if !rest.is_empty() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    }
+}
+
+impl Console {
+    /// What the machine says after `mark`, which it is made to say.
+    async fn answer(&self, vm: &Vm, mark: &str, command: &str) -> String {
+        type_line(
+            vm,
+            &format!("echo \"virtax-try: {mark}-$((40 + 2)) $({command})\""),
+        )
+        .await;
+        let wanted = format!("virtax-try: {mark}-42 ");
+        let until = Instant::now() + Duration::from_secs(30);
+        loop {
+            {
+                let seen = self.0.lock().expect("the lock is not poisoned");
+                if let Some(at) = seen.find(&wanted)
+                    && let Some(end) = seen[at..].find('\n')
+                {
+                    return seen[at + wanted.len()..at + end].trim().to_owned();
+                }
+                assert!(
+                    Instant::now() < until,
+                    "the machine never answered {mark}; its console ends with:\n{}",
+                    &seen[seen.len().saturating_sub(2000)..]
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+}
+
+/// What every machine of a try is made of.
+struct Bed {
+    storage: Storage,
+    machine: Machine,
+    fittings: Fittings,
+    control: Control,
+    disk: PathBuf,
+    stop: CancellationToken,
+    _directory: tempfile::TempDir,
+}
+
+const SIZE_MIB: usize = 1024;
+
+impl Bed {
+    async fn make() -> Self {
+        let cpus = number("VIRTAX_TRY_CPUS", 2);
+        let size = (number("VIRTAX_TRY_MEMORY_MIB", SIZE_MIB) as u64) << 20;
+        let tap = wanted("VIRTAX_TRY_TAP");
+        let directory = tempfile::tempdir().expect("a directory");
+        let volume = "virtax-try-rewind";
+        let disk = directory.path().join("root.img");
+        std::fs::copy(wanted("VIRTAX_TRY_ROOT"), &disk).expect("the root is copied");
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&disk)
+            .expect("the disk opens");
+        let vhost = directory.path().join("vhost");
+        std::fs::create_dir(&vhost).expect("the try is set up");
+        let served = Served {
+            files: Arc::new(BTreeMap::from([(volume.to_owned(), Arc::new(file))])),
+            vhost,
+            watcher: vhost::Watcher::start(Arc::new(Plenty), vhost::BUDGET).expect("a watcher"),
+            listening: Arc::default(),
+        };
+        let stop = CancellationToken::new();
+        let socket = directory.path().join("blocks.sock");
+        {
+            let (socket, stop) = (socket.clone(), stop.clone());
+            let router = Server::builder().add_service(StorageServer::new(served));
+            tokio::spawn(async move { virtax_program::serve_unix(router, &socket, stop).await });
+        }
+        while !socket.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let first = Block {
+            name: BlockName::from("root"),
+            volume: VolumeName::from(volume),
+        };
+        let cpus = u32::try_from(cpus).expect("a few processors");
+        Self {
+            storage: Storage::new(&socket, tokio::runtime::Handle::current()),
+            machine: Machine {
+                id: MachineId::from("virtax-try-rewind"),
+                cpus,
+                memory: Bytes(size),
+                most: Most {
+                    cpus,
+                    memory: Bytes(size),
+                },
+                boot: Boot {
+                    by: By::Kernel,
+                    block: first.name.clone(),
+                },
+                blocks: Blocks {
+                    first,
+                    rest: Vec::new(),
+                },
+                nets: vec![Net {
+                    name: NetName::from("eth0"),
+                    address: MachineAddress::from("10.99.0.2"),
+                }],
+            },
+            fittings: Fittings {
+                interrupt_controller: fitting::InterruptController::GicV3,
+                seen: None,
+                boot: fitting::Boot::Kernel {
+                    kernel: wanted("VIRTAX_TRY_KERNEL").into(),
+                    command_line: COMMAND_LINE.into(),
+                    initramfs: None,
+                },
+                taps: std::iter::once((
+                    NetName::from("eth0"),
+                    Tap {
+                        tap: TapName::from(tap),
+                        largest: Largest::USUAL,
+                    },
+                ))
+                .collect(),
+                memory: None,
+                files: Default::default(),
+                state: None,
+                assets: None,
+            },
+            control: Control::open().expect("the host module is loaded"),
+            disk,
+            stop,
+            _directory: directory,
+        }
+    }
+
+    fn region(&self, over: &[MemoryLayerName], name: &str) -> (Region, MemoryName) {
+        let name = format!("virtax-try-{}-{name}", std::process::id());
+        let region = self
+            .control
+            .create(self.machine.memory, over, &layer(&format!("{name}-own")))
+            .expect("the module answers create")
+            .expect("the layers exist");
+        let memory = MemoryName::try_from(name).expect("a valid memory name");
+        self.control
+            .map(&region.name, &memory, Bytes(0))
+            .expect("the module answers map")
+            .expect("the region exists");
+        (region, memory)
+    }
+
+    fn start(
+        &self,
+        memory: MemoryName,
+        out: virtax_vmm::vm::serial::Output,
+        beginning: Beginning<'_>,
+        paused: bool,
+    ) -> Vm {
+        let (endings, _ended) = mpsc::unbounded_channel::<Ending>();
+        let setup = Setup {
+            machine: &self.machine,
+            fittings: &self.fittings,
+            memory: &Backing::Module(memory),
+            storage: &self.storage,
+            assets: None,
+            out,
+            endings,
+        };
+        match paused {
+            true => Vm::start_paused(setup, beginning),
+            false => Vm::start(setup, beginning),
+        }
+        .expect("the machine starts")
+    }
+
+    /// A machine booted, with a mark in its memory it can be asked for.
+    async fn booted(&self) -> (Vm, Console, Region) {
+        let (region, memory) = self.region(&[], "first");
+        let (console, out) = Console::open();
+        let vm = tokio::task::block_in_place(|| self.start(memory, out, Beginning::Boot, false));
+        console.wait(UP).await;
+        let said = console
+            .answer(
+                &vm,
+                "ready",
+                "mount -t tmpfs tmpfs /tmp && dd if=/dev/urandom of=/tmp/kept bs=1M count=32 2>/dev/null && echo then >/tmp/mark && cat /tmp/mark",
+            )
+            .await;
+        assert_eq!(said, "then");
+        (vm, console, region)
+    }
+}
+
+impl Drop for Bed {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+
+fn layer(name: &str) -> MemoryLayerName {
+    MemoryLayerName::try_from(name.to_owned()).expect("a valid layer name")
+}
+
+/// A point of a machine: its state, a copy of every byte of its memory, and
+/// the layer that keeps it.
+struct Point {
+    state: saved::State,
+    memory: Vec<(GuestAddress, Vec<u8>)>,
+    layer: MemoryLayerName,
+}
+
+/// Takes a point of the machine, held; it stays held.
+fn point(bed: &Bed, vm: &Vm, region: &Region) -> Point {
+    let state = vm.save().expect("the state is taken");
+    let frozen = bed
+        .control
+        .freeze(&region.name, &layer(&format!("{}.next", region.chain.own)))
+        .expect("the module answers freeze")
+        .expect("the region is frozen");
+    drop(frozen);
+    let memory = vm
+        .memory_for_tests()
+        .iter()
+        .map(|stretch| {
+            let mut copy = vec![0; usize::try_from(stretch.len()).expect("it fits")];
+            // SAFETY: the stretch is mapped for as long as the machine lives,
+            // and nothing writes to it while the machine is held.
+            unsafe {
+                std::ptr::copy_nonoverlapping(stretch.as_ptr(), copy.as_mut_ptr(), copy.len());
+            }
+            (stretch.start_addr(), copy)
+        })
+        .collect();
+    Point {
+        state,
+        memory,
+        layer: region.chain.own.clone(),
+    }
+}
+
+/// The pages of the machine's memory that are not what they were at `point`,
+/// every byte compared.
+fn pages_other(vm: &Vm, point: &Point) -> Vec<u64> {
+    const PART: usize = 32 << 20;
+    let mut other: Vec<u64> = std::thread::scope(|scope| {
+        let looking: Vec<_> = vm
+            .memory_for_tests()
+            .iter()
+            .zip(&point.memory)
+            .flat_map(|(stretch, (at, then))| {
+                assert_eq!(stretch.start_addr(), *at);
+                let base = stretch.as_ptr().addr();
+                then.chunks(PART).enumerate().map(move |(index, then)| {
+                    let offset = index * PART;
+                    (base + offset, at.0 + offset as u64, then)
+                })
+            })
+            .collect::<Vec<_>>()
+            .chunks(8)
+            .map(<[_]>::to_vec)
+            .map(|parts| {
+                scope.spawn(move || {
+                    let mut other = Vec::new();
+                    for (now, at, then) in parts {
+                        // SAFETY: as where the copy was taken.
+                        let now =
+                            unsafe { std::slice::from_raw_parts(now as *const u8, then.len()) };
+                        if now == then {
+                            continue;
+                        }
+                        for (index, (now, then)) in
+                            now.chunks(PAGE).zip(then.chunks(PAGE)).enumerate()
+                        {
+                            if now != then {
+                                other.push(at + (index * PAGE) as u64);
+                            }
+                        }
+                    }
+                    other
+                })
+            })
+            .collect();
+        looking
+            .into_iter()
+            .flat_map(|looking| looking.join().expect("the look ends"))
+            .collect()
+    });
+    other.sort_unstable();
+    other
+}
+
+const TSC: u32 = 0x10;
+/// Hyper-V's count of the machine's time, in 100 ns, and of the time KVM ran
+/// the processor: KVM reads both off its own clocks, whether or not the
+/// machine uses them.
+const REFERENCE_COUNT: u32 = 0x4000_0020;
+const RUN_TIME: u32 = 0x4000_0010;
+/// The local APIC's current count, which counts on by itself.
+const CURRENT_COUNT: std::ops::Range<usize> = 0x390..0x394;
+const PRIORITY: std::ops::Range<usize> = 0xa0..0xa4;
+/// How a written page is undone here: VIRTAX_TRY_REVERT is copy or drop.
+fn how() -> Revert {
+    match std::env::var("VIRTAX_TRY_REVERT").as_deref() {
+        Ok("copy") => Revert::Copy,
+        _ => Revert::Drop,
+    }
+}
+
+/// What a clock may have run between two reads of it, the machine held.
+const RAN: u64 = 50_000_000;
+
+/// The special registers, with the type of a segment marked unusable left
+/// out: KVM sets the accessed bit of each segment it is given, and nothing
+/// reads the type of one that cannot be used.
+fn segments(sregs: &[u8]) -> Vec<u8> {
+    const SEGMENT: usize = 24;
+    const SEGMENTS: usize = 8;
+    const TYPE: usize = 14;
+    const UNUSABLE: usize = 22;
+    let mut sregs = sregs.to_vec();
+    for segment in sregs.chunks_mut(SEGMENT).take(SEGMENTS) {
+        if segment[UNUSABLE] == 1 {
+            segment[TYPE] = 0;
+        }
+    }
+    sregs
+}
+
+/// The processor priority a local APIC's task priority and its interrupts in
+/// service make (Intel SDM 3A, 10.8.3.1). KVM works it out again whenever the
+/// APIC is set, and may keep an older one until then.
+fn priority(lapic: &[u8]) -> u32 {
+    const TASK: usize = 0x80;
+    const IN_SERVICE: usize = 0x100;
+    let task = u32::from(lapic[TASK]);
+    let serving = (0..256)
+        .rev()
+        .find(|vector| {
+            lapic[IN_SERVICE + vector / 32 * 16 + vector % 32 / 8] & (1 << (vector % 8)) != 0
+        })
+        .map_or(0, |vector| {
+            u32::try_from(vector).expect("a vector is small")
+        });
+    if task & 0xf0 >= serving & 0xf0 {
+        task
+    } else {
+        serving & 0xf0
+    }
+}
+
+/// The fields of `now` that are not what `then` had, each by its name. The
+/// clocks are held to go on from where they were: by no more than what passes
+/// between their being set and being read.
+fn fields_other(then: &saved::State, now: &saved::State) -> Vec<String> {
+    let mut other = Vec::new();
+    let mut held = |name: String, same: bool| {
+        if !same {
+            other.push(name);
+        }
+    };
+    let mut whole = (then.clone(), now.clone());
+    for (index, (then, now)) in then.processors.iter().zip(&now.processors).enumerate() {
+        let name = |field: &str| format!("processor {index}: {field}");
+        held(name("cpuid"), then.cpuid == now.cpuid);
+        held(name("mp_state"), then.mp_state == now.mp_state);
+        held(name("regs"), then.regs == now.regs);
+        for (at, (then, now)) in segments(&then.sregs)
+            .iter()
+            .zip(&segments(&now.sregs))
+            .enumerate()
+        {
+            held(
+                name(&format!("sregs byte {at}: {then:#x} now {now:#x}")),
+                then == now,
+            );
+        }
+        held(name("xsave"), then.xsave == now.xsave);
+        held(name("xcrs"), then.xcrs == now.xcrs);
+        held(name("debug_regs"), then.debug_regs == now.debug_regs);
+        held(name("events"), then.events == now.events);
+        held(name("tsc_khz"), then.tsc_khz == now.tsc_khz);
+        let apic = |lapic: &[u8]| {
+            let mut lapic = lapic.to_vec();
+            lapic[CURRENT_COUNT].fill(0);
+            lapic[PRIORITY].fill(0);
+            lapic
+        };
+        held(
+            name(&format!(
+                "lapic priority: {:x?} now {:x?}, made of {:#x}",
+                &then.lapic[PRIORITY],
+                &now.lapic[PRIORITY],
+                priority(&now.lapic)
+            )),
+            now.lapic[PRIORITY] == then.lapic[PRIORITY]
+                || now.lapic[PRIORITY] == priority(&now.lapic).to_le_bytes(),
+        );
+        for (register, (then, now)) in apic(&then.lapic)
+            .chunks(16)
+            .zip(apic(&now.lapic).chunks(16))
+            .enumerate()
+        {
+            held(
+                name(&format!(
+                    "lapic {:#x}: {:x?} now {:x?}",
+                    register * 16,
+                    &then[..4],
+                    &now[..4]
+                )),
+                then == now,
+            );
+        }
+        held(name("the count of msrs"), then.msrs.len() == now.msrs.len());
+        for (then, now) in then.msrs.iter().zip(&now.msrs) {
+            let same = match then.index {
+                TSC => {
+                    now.data.wrapping_sub(then.data) < RAN / 1_000_000 * u64::from(now_khz(&whole))
+                }
+                REFERENCE_COUNT => now.data.wrapping_sub(then.data) < RAN / 100,
+                RUN_TIME => true,
+                _ => then == now,
+            };
+            held(name(&format!("msr {:#x}", then.index)), same);
+        }
+    }
+    for (then, now) in then.devices.iter().zip(&now.devices) {
+        let name = |field: &str| format!("{}: {field}", then.name);
+        let (Some(was), Some(is)) = (&then.transport, &now.transport) else {
+            panic!("a device has a transport");
+        };
+        for (index, (then, now)) in was.queues.iter().zip(&is.queues).enumerate() {
+            held(name(&format!("queue {index}")), then == now);
+        }
+        held(name("transport"), was == is);
+        held(name("config"), then.config == now.config);
+        held(name("msix"), then.msix == now.msix);
+        held(name("next_port"), then.next_port == now.next_port);
+        held(name("the rest"), then == now);
+    }
+    {
+        let (then, now) = (&then.chips, &now.chips);
+        let (Some(then), Some(now)) = (then, now) else {
+            panic!("a state has its interrupt controllers");
+        };
+        for (index, (then, now)) in then.irqchips.iter().zip(&now.irqchips).enumerate() {
+            held(format!("interrupt controller {index}"), then == now);
+        }
+        let clock = |bytes: &[u8]| u64::from_ne_bytes(bytes[..8].try_into().expect("8 bytes"));
+        held(
+            "the clock".into(),
+            clock(&now.clock).wrapping_sub(clock(&then.clock)) < RAN,
+        );
+    }
+    {
+        let (Some(then), Some(now)) = (&then.legacy, &now.legacy) else {
+            panic!("a state has its legacy devices");
+        };
+        held("serial port".into(), then.serial == now.serial);
+        held("clock index".into(), then.clock_index == now.clock_index);
+        held("pci address".into(), then.pci_address == now.pci_address);
+    }
+    // Whatever field a state comes to have that is not named above.
+    for state in [&mut whole.0, &mut whole.1] {
+        state.processors.clear();
+        state.devices.clear();
+        state.chips = None;
+        state.legacy = None;
+    }
+    held("the rest of the state".into(), whole.0 == whole.1);
+    other
+}
+
+fn now_khz(states: &(saved::State, saved::State)) -> u32 {
+    states.1.processors[0].tsc_khz.max(1_000_000)
+}
+
+fn ping() -> bool {
+    Command::new("ping")
+        .args(["-c", "1", "-W", "2", "-q", "10.99.0.2"])
+        .output()
+        .expect("ping runs")
+        .status
+        .success()
+}
+
+/// The disk's bytes from `skip` (in 64 KiB) on, as the host has them.
+fn on_the_host(disk: &std::path::Path, skip: usize) -> String {
+    let output = Command::new("sh")
+        .args([
+            "-c",
+            &format!(
+                "dd if={} bs=64k skip={skip} count=4 2>/dev/null | sha256sum",
+                disk.display()
+            ),
+        ])
+        .output()
+        .expect("sh runs");
+    String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .next()
+        .expect("a sum")
+        .to_owned()
+}
+
+fn said(name: &str, mut values: Vec<u128>) {
+    values.sort_unstable();
+    println!(
+        "virtax-try: {name}: median {} us, p99 {} us, least {}, most {} ({} of them)",
+        values[values.len() / 2],
+        values[(values.len() * 99).div_ceil(100).min(values.len()) - 1],
+        values[0],
+        values[values.len() - 1],
+        values.len()
+    );
+}
+
+/// The gate: a booted machine with a net and a vhost-user disk is put back
+/// VIRTAX_TRY_ROUNDS (100) times in a row, each looked over whole.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "boots a machine: needs root, KVM, the host module, VIRTAX_TRY_KERNEL, VIRTAX_TRY_ROOT and VIRTAX_TRY_TAP (10.99.0.1/24)"]
+async fn a_machine_put_back_in_place_is_what_it_was() {
+    virtax_program::logs();
+    let rounds = number("VIRTAX_TRY_ROUNDS", 100);
+    let dirtied = number("VIRTAX_TRY_DIRTY_MIB", 16);
+    let bed = Bed::make().await;
+    let (vm, console, region) = bed.booted().await;
+    let kept = console.answer(&vm, "kept", "sha256sum </tmp/kept").await;
+    assert!(ping(), "the machine answers on its net");
+    let _ = vm.pause();
+    let point = tokio::task::block_in_place(|| point(&bed, &vm, &region));
+    vm.resume().expect("the machine runs on");
+
+    let mut took: BTreeMap<String, Vec<u128>> = BTreeMap::new();
+    let mut pages = Vec::new();
+    let mut failed = 0;
+    for round in 0..rounds {
+        let dirty = console
+            .answer(
+                &vm,
+                &format!("dirty{round}"),
+                &format!("echo since >/tmp/mark; dd if=/dev/urandom of=/tmp/since bs=1M count={dirtied} 2>/dev/null; dd if=/dev/urandom of=/tmp/kept bs=1M count=4 conv=notrunc 2>/dev/null; cat /tmp/mark"),
+            )
+            .await;
+        assert_eq!(dirty, "since");
+        let started = Instant::now();
+        let _ = vm.pause();
+        // Every other time as the worker has it paused, its disks quiet too.
+        if round % 2 == 1 {
+            vm.quiet().expect("its disks have nothing under way");
+        }
+        let pausing = started.elapsed().as_micros();
+        let rewound = vm
+            .rewind(&point.state, how())
+            .expect("the machine is put back");
+        let held = started.elapsed().as_micros();
+
+        // Looked over while it is held, before anything of it runs.
+        let other = tokio::task::block_in_place(|| pages_other(&vm, &point));
+        let fields = fields_other(&point.state, &vm.save().expect("the state is taken"));
+
+        let resuming = Instant::now();
+        vm.resume().expect("the machine runs on");
+        let resuming = resuming.elapsed().as_micros();
+        for (step, us) in rewound.steps.into_iter().chain([
+            ("= pause".to_owned(), pausing),
+            ("= resume".to_owned(), resuming),
+            ("= whole".to_owned(), held + resuming),
+        ]) {
+            took.entry(step).or_default().push(us);
+        }
+        pages.push(u128::from(rewound.pages.dropped + rewound.pages.copied));
+
+        // And from inside, by what it sees itself.
+        let mark = console
+            .answer(
+                &vm,
+                &format!("mark{round}"),
+                "cat /tmp/mark; ls /tmp | wc -l",
+            )
+            .await;
+        let sum = console
+            .answer(&vm, &format!("sum{round}"), "sha256sum </tmp/kept")
+            .await;
+        let skip = 16 + (round * 7) % 1000;
+        let read = console
+            .answer(
+                &vm,
+                &format!("disk{round}"),
+                &format!(
+                    "dd if=/dev/vda bs=64k skip={skip} count=4 iflag=direct 2>/dev/null | sha256sum"
+                ),
+            )
+            .await;
+        let net = tokio::task::block_in_place(ping);
+        let disk = read.starts_with(&on_the_host(&bed.disk, skip));
+        let inside = mark == "then" && sum == kept;
+        if !other.is_empty() || !fields.is_empty() || !inside || !disk || !net {
+            failed += 1;
+            println!(
+                "virtax-try: round {round} FAILED: {} pages other {:x?}, fields {fields:?}, mark {mark:?}, kept {}, disk {disk}, net {net}",
+                other.len(),
+                &other[..other.len().min(8)],
+                sum == kept,
+            );
+            assert!(failed < 5, "it fails over and over");
+        }
+    }
+    for (step, values) in took {
+        said(&step, values);
+    }
+    said("pages given up (not us)", pages);
+    println!("virtax-try: {} of {rounds} restores clean", rounds - failed);
+    assert_eq!(failed, 0);
+    tokio::task::block_in_place(|| drop(vm));
+    bed.control.remove(&region.name).unwrap().unwrap();
+}
+
+/// Each thing a rewind may leave undone is left undone on purpose, over and
+/// over: what looks the machine over must find it every time.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "boots a machine: needs root, KVM, the host module, VIRTAX_TRY_KERNEL, VIRTAX_TRY_ROOT and VIRTAX_TRY_TAP (10.99.0.1/24)"]
+async fn what_a_rewind_leaves_undone_is_always_found() {
+    virtax_program::logs();
+    let rounds = number("VIRTAX_TRY_ROUNDS", 10);
+    let bed = Bed::make().await;
+    let (vm, console, region) = bed.booted().await;
+    let _ = vm.pause();
+    let point = tokio::task::block_in_place(|| point(&bed, &vm, &region));
+    vm.resume().expect("the machine runs on");
+    // Every processor works at something as it is held, so that its registers
+    // are not the idle loop's, the same at every hold.
+    let work = "for i in 1 2 3 4; do (while :; do :; done) >/dev/null 2>&1 & done;";
+    let mut found = BTreeMap::new();
+    for round in 0..rounds {
+        for undone in [Undone::Page, Undone::Register, Undone::Queue] {
+            console
+                .answer(
+                    &vm,
+                    &format!("dirty{round}{undone:?}"),
+                    &format!("{work} dd if=/dev/urandom of=/tmp/since bs=1M count=2 2>/dev/null; dd if=/dev/vda of=/dev/null bs=64k count=4 iflag=direct 2>/dev/null"),
+                )
+                .await;
+            let _ = vm.pause();
+            let wrote = tokio::task::block_in_place(|| pages_other(&vm, &point));
+            assert!(wrote.len() > 512, "it wrote 2 MiB at least");
+            // As the worker asks for it, to ask the storage server in between.
+            if round % 2 == 1 {
+                vm.quiet().expect("its disks have nothing under way");
+            }
+            let page = wrote[(round * 7919 + 1) % wrote.len()];
+            leave(undone, page);
+            vm.rewind(&point.state, how())
+                .expect("the machine is put back");
+            assert!(planted(), "{undone:?} was left undone");
+            leave(Undone::Nothing, 0);
+            let pages = tokio::task::block_in_place(|| pages_other(&vm, &point));
+            let fields = fields_other(&point.state, &vm.save().expect("the state is taken"));
+            let caught = match undone {
+                Undone::Page => pages == [page] && fields.is_empty(),
+                Undone::Register => {
+                    pages.is_empty()
+                        && !fields.is_empty()
+                        && fields.iter().all(|field| field.ends_with(": regs"))
+                }
+                Undone::Queue => {
+                    pages.is_empty() && fields.iter().any(|field| field.contains(": queue "))
+                }
+                Undone::Nothing => false,
+            };
+            if !caught {
+                println!("virtax-try: {undone:?} NOT FOUND: pages {pages:x?}, fields {fields:?}");
+            }
+            *found.entry(format!("{undone:?}")).or_insert(0) += usize::from(caught);
+            // Put back whole before it runs on.
+            vm.rewind(&point.state, how())
+                .expect("the machine is put back");
+            assert_eq!(
+                tokio::task::block_in_place(|| pages_other(&vm, &point)),
+                Vec::<u64>::new()
+            );
+            let fields = fields_other(&point.state, &vm.save().expect("the state is taken"));
+            assert_eq!(fields, Vec::<String>::new());
+            vm.resume().expect("the machine runs on");
+        }
+    }
+    for (undone, found) in &found {
+        println!("virtax-try: left undone, {undone}: found {found} of {rounds}");
+    }
+    assert!(found.values().all(|found| *found == rounds));
+    tokio::task::block_in_place(|| drop(vm));
+    bed.control.remove(&region.name).unwrap().unwrap();
+}
+
+/// What stock virtax does to go back to a point: another machine is started
+/// from it. Here in this very process, over memory of the module as the worker
+/// makes it, with neither the vmm's program nor the worker's part counted.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "boots a machine: needs root, KVM, the host module, VIRTAX_TRY_KERNEL, VIRTAX_TRY_ROOT and VIRTAX_TRY_TAP (10.99.0.1/24)"]
+async fn what_starting_another_machine_from_the_point_takes() {
+    let rounds = number("VIRTAX_TRY_ROUNDS", 30);
+    let bed = Bed::make().await;
+    let (vm, _console, region) = bed.booted().await;
+    let _ = vm.pause();
+    let point = tokio::task::block_in_place(|| point(&bed, &vm, &region));
+    tokio::task::block_in_place(|| drop(vm));
+    let (mut making, mut starting, mut whole, mut fresh) = (vec![], vec![], vec![], vec![]);
+    for round in 0..rounds {
+        let (_console, out) = Console::open();
+        let started = Instant::now();
+        let (over, memory) =
+            bed.region(std::slice::from_ref(&point.layer), &format!("from-{round}"));
+        making.push(started.elapsed().as_micros());
+        let from = Instant::now();
+        let vm = tokio::task::block_in_place(|| {
+            bed.start(memory, out, Beginning::Carry(&point.state), round == 0)
+        });
+        starting.push(from.elapsed().as_micros());
+        whole.push(started.elapsed().as_micros());
+        if round == 0 {
+            // What a fresh start from the point has other than the point.
+            fresh = fields_other(&point.state, &vm.save().expect("the state is taken"));
+            println!(
+                "virtax-try: a fresh start from the point: {} pages other, fields {fresh:?}",
+                pages_other(&vm, &point).len()
+            );
+        }
+        tokio::task::block_in_place(|| drop(vm));
+        bed.control.remove(&over.name).unwrap().unwrap();
+    }
+    said("a region over the point", making);
+    said("a machine from the state", starting);
+    said("both", whole);
+    drop(fresh);
+    bed.control.remove(&region.name).unwrap().unwrap();
+}

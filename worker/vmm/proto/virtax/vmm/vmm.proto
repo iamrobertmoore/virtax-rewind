@@ -17,6 +17,11 @@ service Vmm {
   rpc Pause(PauseRequest) returns (Busy);
   rpc Resume(ResumeRequest) returns (Busy);
   rpc Save(SaveRequest) returns (Saved);
+  // Puts the machine this vmm holds paused back, in place, to a state saved
+  // of it since its memory was last frozen; it stays paused. The asker knows
+  // that its disks were not written since. A vmm of a build before answers
+  // Unimplemented.
+  rpc Rewind(RewindRequest) returns (Rewound);
   rpc Resize(ResizeRequest) returns (Busy);
   rpc Plug(PlugRequest) returns (Busy);
   rpc Unplug(UnplugRequest) returns (Busy);
@@ -196,7 +201,12 @@ message StopRequest {
   optional double grace = 1;
 }
 
-message PauseRequest {}
+message PauseRequest {
+  // Wait too until the requests its disks still have are answered, so that
+  // what the storage server then says of them stays so while the machine is
+  // held. A vmm of a build before does not wait.
+  bool quiet = 1;
+}
 
 message ResumeRequest {}
 
@@ -204,6 +214,38 @@ message SaveRequest {}
 
 message Saved {
   bytes bytes = 1;
+}
+
+message RewindRequest {
+  // How a page the machine wrote since is undone.
+  enum Undo {
+    // Copied over with the page it was, and kept: the machine writes it again
+    // without a fault.
+    UNDO_COPY = 0;
+    // Given up: it takes no memory until it is written again.
+    UNDO_DROP = 1;
+  }
+  bytes state = 1;
+  Undo undo = 2;
+}
+
+message Rewound {
+  Busy busy = 1;
+  // The pages the machine wrote since, by how they were undone.
+  uint64 dropped = 2;
+  uint64 copied = 3;
+}
+
+// The machine was not put back and nothing of it was changed: resumed, it
+// runs on.
+message NotRewound {
+  string why = 1;
+}
+
+// The machine was put back in part: this vmm never runs it again, and it is
+// to be started from its point.
+message Torn {
+  string why = 1;
 }
 
 message ResizeRequest {

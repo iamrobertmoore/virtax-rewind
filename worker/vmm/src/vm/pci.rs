@@ -1,5 +1,7 @@
 use std::sync::{Arc, Mutex};
 
+use anyhow::Context;
+
 use super::bus::{Device, Shared, lock, read_le, write_le};
 use super::virtio::{Ending, Label};
 use crate::proto::saved;
@@ -35,6 +37,11 @@ pub trait Function: Send {
     fn thaw(&mut self);
     fn save(&mut self) -> anyhow::Result<saved::Device>;
     fn restore(&mut self, device: &saved::Device) -> anyhow::Result<()>;
+    /// Puts the function back to `device`, a state it had earlier in this
+    /// machine, which is held: it goes on from there at the thaw.
+    fn rewind(&mut self, device: &saved::Device) -> anyhow::Result<()> {
+        self.restore(device)
+    }
     /// The function is put in `slot`, which may not be the one it was made
     /// in: what it is known by there (its messages' device) follows it.
     fn relocate(&mut self, _slot: usize) {}
@@ -546,12 +553,9 @@ impl Root {
         self.save_timed(&mut Vec::new())
     }
 
-    /// Saves every device, quieting it first, and adds what each took to
+    /// Quiets every device, all of them at once, and adds what each took to
     /// `steps`, under the device's name.
-    pub fn save_timed(
-        &mut self,
-        steps: &mut Vec<(String, u128)>,
-    ) -> anyhow::Result<Vec<saved::Device>> {
+    pub fn quiesce_timed(&mut self, steps: &mut Vec<(String, u128)>) -> anyhow::Result<()> {
         let started = std::time::Instant::now();
         let quiesced: Vec<(String, anyhow::Result<()>, u128)> = std::thread::scope(|scope| {
             let quiescing: Vec<_> = self
@@ -586,6 +590,16 @@ impl Root {
             steps.push((name, us));
         }
         steps.push((String::from("quiesce"), started.elapsed().as_micros()));
+        Ok(())
+    }
+
+    /// Saves every device, quieting it first, and adds what each took to
+    /// `steps`, under the device's name.
+    pub fn save_timed(
+        &mut self,
+        steps: &mut Vec<(String, u128)>,
+    ) -> anyhow::Result<Vec<saved::Device>> {
+        self.quiesce_timed(steps)?;
         let started = std::time::Instant::now();
         let saved = self
             .functions
@@ -600,6 +614,50 @@ impl Root {
             .collect::<anyhow::Result<Vec<_>>>()?;
         steps.push((String::from("save"), started.elapsed().as_micros()));
         Ok(saved)
+    }
+
+    /// Whether this root has the very devices of `devices`, each in its slot:
+    /// only then can they be put back to that state where they are.
+    pub fn rewinds(&self, devices: &[saved::Device]) -> anyhow::Result<()> {
+        let count = self.functions.iter().flatten().count();
+        anyhow::ensure!(
+            devices.len() == count,
+            "the machine had {} devices then and has {count} now",
+            devices.len()
+        );
+        for device in devices {
+            let there = usize::try_from(device.slot)
+                .ok()
+                .and_then(|slot| self.functions.get(slot))
+                .and_then(Option::as_ref)
+                .map(|function| function.label());
+            anyhow::ensure!(
+                there.is_some_and(|label| label.kind == device.kind() && label.name == device.name),
+                "the machine's {} is no longer where it was",
+                device.name
+            );
+        }
+        Ok(())
+    }
+
+    /// Puts every device back to `devices`, a state they had earlier in this
+    /// machine ([`Root::rewinds`]): each stays quiet until the thaw.
+    pub fn rewind(&mut self, devices: &[saved::Device], owed: &[u32]) -> anyhow::Result<()> {
+        self.rewinds(devices)?;
+        for device in devices {
+            let slot = usize::try_from(device.slot)?;
+            if let Some(Some(function)) = self.functions.get_mut(slot) {
+                function
+                    .rewind(device)
+                    .with_context(|| format!("device {}", device.name))?;
+            }
+        }
+        self.owed = owed
+            .iter()
+            .filter_map(|slot| usize::try_from(*slot).ok())
+            .filter(|slot| (1..SLOTS).contains(slot))
+            .fold(0, |bits, slot| bits | slot_bit(slot));
+        Ok(())
     }
 
     /// Restores the devices of a saved state, and the slots whose eject the

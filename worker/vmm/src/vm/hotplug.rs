@@ -156,6 +156,15 @@ impl Hotplug {
         Ok(())
     }
 
+    /// Forgets what the machine was told and has not read, as it was put back
+    /// to a state from before it was told. An unplug that waits, waits on.
+    pub fn rewind(&self) {
+        let mut pending = lock(&self.pending);
+        pending.up = 0;
+        pending.down = 0;
+        pending.events = 0;
+    }
+
     /// Has `function` go in at `new` the moment the device at `slot` is let
     /// go of, and its plug be told then; until then the machine keeps the
     /// device it has.

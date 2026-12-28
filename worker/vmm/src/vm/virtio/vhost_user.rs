@@ -18,8 +18,8 @@ use virtio_queue::{Queue, QueueT};
 use vm_memory::{Bytes, GuestAddress, GuestMemoryBackend, GuestMemoryMmap};
 
 use super::{
-    Activation, Backend, Changes, Position, Positions, RING_EVENT_IDX, RING_INDIRECT_DESC,
-    VERSION_1,
+    Activated, Activation, Backend, Changes, Position, Positions, RING_EVENT_IDX,
+    RING_INDIRECT_DESC, VERSION_1,
 };
 use crate::storage::Lease;
 use crate::vm::memory;
@@ -929,6 +929,11 @@ impl Backend for VhostUserBlock {
 
     fn activate(&mut self, activation: Activation) -> anyhow::Result<()> {
         self.taken_up();
+        if activation.activated == Activated::FromState {
+            // What the storage server kept in flight is of the rings as they
+            // stood when it last stopped, not as the state has them.
+            self.region = None;
+        }
         let Err(first) = self.start(&activation) else {
             return Ok(());
         };

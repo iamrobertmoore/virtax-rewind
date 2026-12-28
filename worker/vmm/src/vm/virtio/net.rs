@@ -397,7 +397,8 @@ impl Backend for Net {
     }
 
     fn save_more(&self, device: &mut saved::Device) {
-        device.pairs_used = u32::try_from(lock(&self.used).pairs()).unwrap_or(0);
+        let pairs = self.from_state.unwrap_or_else(|| lock(&self.used).pairs());
+        device.pairs_used = u32::try_from(pairs).unwrap_or(0);
     }
 
     fn restore_more(&mut self, device: &saved::Device) -> anyhow::Result<()> {
