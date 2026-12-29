@@ -192,13 +192,16 @@ impl Engine {
     /// Undoes what `volume` has written since its latest freeze, which put
     /// `live` on top: it reads as it did then. Its machine is held still.
     /// What is not undone by `until`, and what one that failed did not come
-    /// to, is left for the next.
+    /// to, is left for the next. The volume is opened here if it is not: its
+    /// machine's vmm comes back to a storage server that started again only
+    /// as the machine runs on, and that waits for this.
     pub fn undo(
         &self,
         volume: &VolumeName,
         live: &LayerName,
         until: Instant,
     ) -> Result<Undone, EngineError> {
+        self.warm(volume)?;
         let (disk, chain) = self.writing(volume)?;
         match &chain.live {
             Some(now) if now.name == *live => {}

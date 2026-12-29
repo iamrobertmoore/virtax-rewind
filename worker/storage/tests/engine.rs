@@ -1781,6 +1781,45 @@ fn a_freeze_while_writing_splits_the_writes_at_the_order() {
     )));
 }
 
+/// A storage server that ended halfway through an undo ends it once it runs
+/// again, before anything else asks it for the volume.
+#[test]
+fn an_undo_is_ended_by_a_storage_server_that_started_again() {
+    let place = Place::new(512 * MIB, 64 * MIB, 16 * MIB);
+    let (v, first) = (VolumeName::from("v"), LayerName::from("v-1"));
+    let size = 8 * MIB;
+    place
+        .record
+        .put("v", size, &[], Some("v-0"), Some("worker-0"));
+    let engine = place.worker("worker-0");
+    let disk = engine.warm(&v).expect("warm");
+    let then = pattern(1, size as usize);
+    disk.write(0, &then).expect("a write");
+    engine.freeze(&v, first.clone()).expect("freeze");
+    disk.write(0, &pattern(2, size as usize)).expect("a write");
+    let mut within = Duration::from_micros(100);
+    loop {
+        let undone = engine
+            .undo(&v, &first, Instant::now() + within)
+            .expect("a part");
+        assert!(undone.left > 0, "it was ended before the server was");
+        if undone.bytes > 0 {
+            break;
+        }
+        within *= 2;
+    }
+    let _ = engine.stop();
+    drop(disk);
+    drop(engine);
+    let engine = place.worker("worker-0");
+    let soon = Instant::now() + Duration::from_secs(30);
+    assert_eq!(engine.undo(&v, &first, soon).expect("undo").left, 0);
+    let mut now = vec![0; size as usize];
+    let disk = engine.warm(&v).expect("warm");
+    disk.read(0, &mut now).expect("a read");
+    assert!(now == then, "it is not as at the freeze");
+}
+
 /// What a volume wrote since its latest freeze is undone in place, round after
 /// round: it reads as at the freeze, here and from the pool, and goes on to be
 /// written and frozen like any other.

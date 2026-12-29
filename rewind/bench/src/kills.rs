@@ -137,6 +137,9 @@ fn outcome(before: &Found, after: &Found, then: &str, since: &str) -> Result<&'s
 
 async fn pointed(machine: &MachineHandle, number: usize) -> Result<PointId> {
     ran(machine, &stamp(number)).await?;
+    // Linux makes its boot id up as it is first read: one not read by the
+    // point is another after each rewind.
+    found(machine).await?;
     Ok(machine.capture().name("rewind-bench").wait().await?.id)
 }
 
@@ -208,6 +211,11 @@ pub async fn kills(rounds: usize) -> Result<serde_json::Value> {
             }
             Err(error) => failed.push(format!("round {round}, {}: {error:#}", killed.said())),
         }
+        // systemd waits longer before each start of a service that was killed
+        // often: every round begins as the first did.
+        std::process::Command::new("systemctl")
+            .args(["reset-failed", "virtax-worker", "virtax-storage"])
+            .status()?;
         // A worker that started since, or a machine that did, has no latest
         // point to go back to.
         let from = std::mem::replace(&mut point, pointed(&machine, 1_000_000 + round).await?);
