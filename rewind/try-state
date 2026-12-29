@@ -31,7 +31,7 @@ guest=$PWD/target/virtax-try/guest
 worker/vmm/try/guest "$guest"
 said=$(cargo test --release --config profile.release.lto=false --config profile.release.codegen-units=64 \
     -p virtax-vmm --test rewind --no-run --message-format=json)
-test=$(grep -o '"executable":"[^"]*/rewind-[^"]*"' <<<"$said" | cut -d'"' -f4)
+test=$(grep -o '"executable":"[^"]*/deps/rewind-[0-9a-f]*"' <<<"$said" | cut -d'"' -f4)
 module=$(find "$CARGO_TARGET_DIR/release/build" -path '*/out/module/virtax_host.ko' -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
 [ -x "$test" ] && [ -n "$module" ] || stops "the test or the module was not built"
 
