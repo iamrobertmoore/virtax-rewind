@@ -527,11 +527,12 @@ const RUN_TIME: u32 = 0x4000_0010;
 /// The local APIC's current count, which counts on by itself.
 const CURRENT_COUNT: std::ops::Range<usize> = 0x390..0x394;
 const PRIORITY: std::ops::Range<usize> = 0xa0..0xa4;
-/// How a written page is undone here: VIRTAX_TRY_REVERT is copy or drop.
+/// How a written page is undone here: VIRTAX_TRY_REVERT is copy, as nearly
+/// every rewind of the worker has it, or drop.
 fn how() -> Revert {
     match std::env::var("VIRTAX_TRY_REVERT").as_deref() {
-        Ok("copy") => Revert::Copy,
-        _ => Revert::Drop,
+        Ok("drop") => Revert::Drop,
+        _ => Revert::Copy,
     }
 }
 
@@ -587,6 +588,14 @@ fn fields_other(then: &saved::State, now: &saved::State) -> Vec<String> {
             other.push(name);
         }
     };
+    held(
+        "the count of processors".into(),
+        then.processors.len() == now.processors.len(),
+    );
+    held(
+        "the count of devices".into(),
+        then.devices.len() == now.devices.len(),
+    );
     let mut whole = (then.clone(), now.clone());
     for (index, (then, now)) in then.processors.iter().zip(&now.processors).enumerate() {
         let name = |field: &str| format!("processor {index}: {field}");
@@ -657,6 +666,10 @@ fn fields_other(then: &saved::State, now: &saved::State) -> Vec<String> {
         let (Some(was), Some(is)) = (&then.transport, &now.transport) else {
             panic!("a device has a transport");
         };
+        held(
+            name("the count of queues"),
+            was.queues.len() == is.queues.len(),
+        );
         for (index, (then, now)) in was.queues.iter().zip(&is.queues).enumerate() {
             held(name(&format!("queue {index}")), then == now);
         }
@@ -671,6 +684,10 @@ fn fields_other(then: &saved::State, now: &saved::State) -> Vec<String> {
         let (Some(then), Some(now)) = (then, now) else {
             panic!("a state has its interrupt controllers");
         };
+        held(
+            "the count of interrupt controllers".into(),
+            then.irqchips.len() == now.irqchips.len(),
+        );
         for (index, (then, now)) in then.irqchips.iter().zip(&now.irqchips).enumerate() {
             held(format!("interrupt controller {index}"), then == now);
         }
@@ -686,6 +703,16 @@ fn fields_other(then: &saved::State, now: &saved::State) -> Vec<String> {
         };
         held("serial port".into(), then.serial == now.serial);
         held("clock index".into(), then.clock_index == now.clock_index);
+        held(
+            "clock setting".into(),
+            then.clock_setting == now.clock_setting,
+        );
+        // Of 3.58 MHz, 24 bits wide.
+        let ran = now.timer.wrapping_sub(then.timer) & 0xff_ffff;
+        held(
+            format!("power-management timer, by {ran}"),
+            u64::from(ran) < RAN / 279,
+        );
         held("pci address".into(), then.pci_address == now.pci_address);
     }
     // Whatever field a state comes to have that is not named above.

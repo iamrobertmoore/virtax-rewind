@@ -3237,28 +3237,6 @@ impl Engine {
         Ok(out)
     }
 
-    /// The layer `volume`'s writes go to, the frozen layer right below it, and
-    /// whether the live one was written since it was made, as its own log has
-    /// it. Changes nothing.
-    pub fn written(
-        &self,
-        volume: &VolumeName,
-    ) -> Result<(LayerName, Option<LayerName>, bool), EngineError> {
-        let disk = self
-            .disk(volume)
-            .ok_or_else(|| EngineError::NotWarm(volume.clone()))?;
-        let chain = disk.chain();
-        let live = chain
-            .live
-            .as_ref()
-            .ok_or_else(|| EngineError::NoLiveLayer(volume.clone()))?;
-        Ok((
-            live.name.clone(),
-            chain.frozen.last().map(|layer| layer.name.clone()),
-            live.is_released() || live.written(),
-        ))
-    }
-
     /// Freezes `volume`'s live layer into `live` as [`Engine::freeze`] does,
     /// but only if it was written since it was made (said by its own log,
     /// so the same after a restart of this program or on the worker the

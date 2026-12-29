@@ -129,6 +129,11 @@ pub struct Disk {
     /// Whether the end of the latest wait for the live layer to take writes
     /// was said yet.
     wait_told: AtomicBool,
+    /// What was written since the live layer was undone last (see `undo`);
+    /// none while it never was, and its map has all of it.
+    pub(super) since: Mutex<Option<super::undo::Runs>>,
+    /// Held by the undo that goes on.
+    pub(super) undoing: Mutex<()>,
 }
 
 /// How long a write that waits for its live layer to take writes waits
@@ -170,6 +175,8 @@ impl Disk {
             size: AtomicU64::new(size),
             chain: RwLock::new(Arc::new(chain.counted(None))),
             wait_told: AtomicBool::new(true),
+            since: Mutex::new(None),
+            undoing: Mutex::new(()),
         }
     }
 
@@ -222,7 +229,12 @@ impl Disk {
     }
 
     pub(super) fn replace(&self, chain: Chain) {
-        let chain = Arc::new(chain.counted(Some(&self.chain())));
+        let before = self.chain();
+        let live = |chain: &Chain| chain.live.as_ref().map(|live| live.name.clone());
+        if live(&before) != live(&chain) {
+            *self.since.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
+        let chain = Arc::new(chain.counted(Some(&before)));
         match self.chain.write() {
             Ok(mut held) => *held = chain,
             Err(poisoned) => *poisoned.into_inner() = chain,
@@ -241,11 +253,15 @@ impl Disk {
     }
 
     pub fn read(&self, at: u64, into: &mut [u8]) -> Result<(), DiskError> {
+        self.read_of(&self.chain(), at, into)
+    }
+
+    /// Reads as [`Disk::read`] does, from the layers of `chain`.
+    pub(super) fn read_of(&self, chain: &Chain, at: u64, into: &mut [u8]) -> Result<(), DiskError> {
         self.check(at, into.len() as u64)?;
         if into.is_empty() {
             return Ok(());
         }
-        let chain = self.chain();
         let _reading: Vec<_> = chain.top_down().map(|layer| layer.reading()).collect();
         let first = at / SECTOR;
         let mut holes = vec![(first, into.len() as u64 / SECTOR)];
@@ -330,6 +346,7 @@ impl Disk {
             };
             match live.append(&[write]) {
                 Ok(()) => {
+                    self.keep_since(write);
                     if let Some((since, _)) = waiting
                         && !self.wait_told.swap(true, Ordering::AcqRel)
                     {
@@ -364,6 +381,17 @@ impl Disk {
                 }
                 Err(AppendError::Store(error)) => return Err(error.into()),
             }
+        }
+    }
+
+    fn keep_since(&self, write: Write<'_>) {
+        let mut since = self.since.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(runs) = &mut *since else {
+            return;
+        };
+        match write {
+            Write::Data { sector, data } => runs.add(sector, data.len() as u64 / SECTOR),
+            Write::Zero { sector, sectors } => runs.add(sector, sectors),
         }
     }
 

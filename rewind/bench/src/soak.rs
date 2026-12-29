@@ -8,12 +8,13 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::bed::{self, Bed, ran};
-use crate::clean::Checked;
+use crate::clean::{Checked, Counted};
 
 /// The rewound machine counts, and serves a file of 1 MiB.
 const SERVES: &str = "mkdir -p /run/www; dd if=/dev/urandom of=/run/www/it bs=1M count=1 2>/dev/null; httpd -p 80 -h /run/www; ";
-/// A new point of the rewound machine after this many rounds.
-const AGAIN: usize = 250;
+/// A new point of the rewound machine after this many rounds: enough for two
+/// of them to be of the kind that gives up every page.
+const AGAIN: usize = 600;
 
 struct Forks {
     captures: usize,
@@ -65,22 +66,18 @@ pub async fn soak(span: Duration, look: &Path) -> Result<serde_json::Value> {
     };
     let rewound = async {
         let mut checked = Checked::new(&bed, 1).await?;
-        let (mut rounds, mut points) = (0_usize, 1_usize);
+        let (mut counted, mut points) = (Counted::default(), 1_usize);
         while Instant::now() < until {
-            checked
-                .round()
-                .await
-                .with_context(|| format!("round {}", rounds + 1))?;
-            rounds += 1;
-            if rounds.is_multiple_of(AGAIN) {
+            counted.add(checked.round().await);
+            if counted.rounds.is_multiple_of(AGAIN) {
                 checked.again(&bed).await?;
                 points += 1;
-                eprintln!("{rounds} clean");
+                eprintln!("{} of {} clean", counted.clean, counted.rounds);
             }
         }
-        anyhow::Ok((rounds, points, checked.said(&bed).await?))
+        anyhow::Ok((counted, points, checked.said(&bed).await?))
     };
-    let (forked, seen, (rounds, points, times)) = tokio::try_join!(forked, watched, rewound)?;
+    let (forked, seen, (counted, points, times)) = tokio::try_join!(forked, watched, rewound)?;
     ensure!(
         vmm == bed::process(&bed.machine),
         "the machine changed its process"
@@ -108,8 +105,9 @@ pub async fn soak(span: Duration, look: &Path) -> Result<serde_json::Value> {
     );
     Ok(serde_json::json!({
         "seconds": span.as_secs(),
-        "rewinds": rounds,
-        "clean": rounds,
+        "rewinds": counted.rounds,
+        "clean": counted.clean,
+        "not_clean": counted.why,
         "points_of_the_rewound_machine": points,
         "times": times,
         "other_machine": { "captures": forked.captures, "forks": forked.forks },

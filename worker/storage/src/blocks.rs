@@ -719,6 +719,16 @@ impl Serving {
     }
 }
 
+/// Runs what reads and writes disks off the runtime's threads.
+async fn reading<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, EngineError> + Send + 'static,
+) -> Result<T, Status> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| Status::internal(format!("the disks were not looked at: {error}")))?
+        .map_err(|error| Status::failed_precondition(error.to_string()))
+}
+
 fn block_name(volume: &VolumeName, given: &str) -> BlockName {
     if given.is_empty() {
         tracing::warn!(%volume, "the vmm named no block; the volume's name is the serial number");
@@ -765,24 +775,40 @@ impl crate::storage_server::Storage for Blocks {
         &self,
         request: Request<crate::WrittenRequest>,
     ) -> Result<Response<crate::WrittenAnswer>, Status> {
-        let engine = &self.inner.engine;
-        let volumes = request
-            .into_inner()
-            .volumes
-            .into_iter()
-            .map(|volume| {
-                let (live, top, written) = engine
-                    .written(&VolumeName::from(volume.clone()))
-                    .map_err(|error| Status::failed_precondition(error.to_string()))?;
-                Ok(crate::written_answer::Volume {
-                    volume,
-                    live: live.into(),
-                    top: top.map(String::from).unwrap_or_default(),
-                    written,
+        let engine = self.inner.engine.clone();
+        let crate::WrittenRequest { volumes, most } = request.into_inner();
+        let volumes = reading(move || {
+            volumes
+                .into_iter()
+                .map(|volume| {
+                    let since = engine.since(&VolumeName::from(volume.clone()), most)?;
+                    Ok(crate::written_answer::Volume {
+                        volume,
+                        live: since.live.into(),
+                        top: since.top.map(String::from).unwrap_or_default(),
+                        bytes: since.bytes,
+                    })
                 })
-            })
-            .collect::<Result<_, Status>>()?;
+                .collect::<Result<_, _>>()
+        })
+        .await?;
         Ok(Response::new(crate::WrittenAnswer { volumes }))
+    }
+
+    async fn undo(
+        &self,
+        request: Request<crate::UndoRequest>,
+    ) -> Result<Response<crate::UndoAnswer>, Status> {
+        let engine = self.inner.engine.clone();
+        let crate::UndoRequest { volumes, within_ms } = request.into_inner();
+        let until = Instant::now() + Duration::from_millis(within_ms);
+        let bytes = reading(move || {
+            volumes.into_iter().try_fold(0, |bytes, volume| {
+                Ok(bytes + engine.undo(&volume.volume.into(), &volume.live.into(), until)?)
+            })
+        })
+        .await?;
+        Ok(Response::new(crate::UndoAnswer { bytes }))
     }
 
     async fn attach(

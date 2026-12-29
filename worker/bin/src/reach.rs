@@ -218,10 +218,10 @@ impl Reach for Reached {
                 id.clone(),
                 request.point.as_deref().map(crate::names::PointId::from),
                 request.at,
+                REWINDING,
             );
-            let answered = tokio::time::timeout(REWINDING, asked)
+            let answered = asked
                 .await
-                .map_err(|_| Status::deadline_exceeded("the machine's turn did not come in time"))?
                 .ok_or_else(|| Status::unavailable("this worker is stopping"))?;
             match answered {
                 Ok(rewound) => {
@@ -238,6 +238,11 @@ impl Reach for Reached {
                     return Err(cannot_rewind(
                         &request.machine,
                         String::from("a point asked of it before is not taken yet"),
+                    ));
+                }
+                Err(NotRewound::Late) => {
+                    return Err(Status::deadline_exceeded(
+                        "the machine's turn did not come in time: it is not put back",
                     ));
                 }
                 Err(NotRewound::NotHere) => return Err(no_such_machine(&request.machine)),

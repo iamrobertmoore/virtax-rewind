@@ -10,17 +10,23 @@
 //! of the machine's memory.
 //! `soak` puts a machine back for a long time while another loads its net
 //! and a third is captured and forked, and watches what the host holds.
+//! `disk` has a machine write to its disks, puts it back, and reads every
+//! file back from them.
+//! `after` has a machine that was put back use a connection open at its
+//! point, be forked, hibernate and wake.
 //! `refusals` brings about each reason a machine is not put back.
 //! `summary` writes the README's tables from the result files.
 //! `crash` ends a loaded Redis and brings it back, counted on the screen.
 //! `hunt` gives a loaded Redis random commands, each case from the same
 //! memory, until one ends it.
 
+mod after;
 mod bed;
 mod clean;
 mod count;
 mod crash;
 mod curve;
+mod disk;
 mod hunt;
 mod rates;
 mod redis;
@@ -100,6 +106,20 @@ enum Bench {
         #[arg(long)]
         out: Option<std::path::PathBuf>,
     },
+    /// What a machine wrote to its disks, undone and read back.
+    Disk {
+        #[arg(long, default_value_t = 100)]
+        rounds: usize,
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
+    /// What a machine that was put back can still do.
+    After {
+        #[arg(long, default_value_t = 10)]
+        rounds: usize,
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
     /// Each reason a machine is not put back, brought about on purpose.
     Refusals {
         #[arg(long)]
@@ -154,6 +174,7 @@ async fn main() -> Result<()> {
     let bench = match bench {
         Bench::Summary { results, readme } => return summary::write(&results, &readme),
         Bench::Refusals { out } => return said(&refusals::refusals().await?, out),
+        Bench::After { rounds, out } => return said(&after::after(rounds).await?, out),
         Bench::Curve { rounds, out } => return said(&curve::curve(rounds).await?, out),
         Bench::Soak { seconds, look, out } => {
             let soaked = soak::soak(Duration::from_secs(seconds), &look).await?;
@@ -164,6 +185,11 @@ async fn main() -> Result<()> {
     let bed = match bench {
         Bench::Hunt { ref image, .. } => Bed::make(image, hunt::RUNS, "true").await?,
         Bench::Crash { .. } => Bed::make(hunt::IMAGE, hunt::RUNS, "true").await?,
+        Bench::Disk { .. } => {
+            let up = "until [ -s /run/count ]; do sleep 0.01; done";
+            let size = bed::size()?;
+            Bed::with(bed::IMAGE, bed::COUNTS, up, bed::Root::OnDisk, size).await?
+        }
         _ => {
             let up = "until [ -s /run/count ]; do sleep 0.01; done";
             Bed::make(bed::IMAGE, bed::COUNTS, up).await?
@@ -171,9 +197,11 @@ async fn main() -> Result<()> {
     };
     let (measured, out) = match bench {
         Bench::Refusals { .. }
+        | Bench::After { .. }
         | Bench::Curve { .. }
         | Bench::Soak { .. }
         | Bench::Summary { .. } => return Ok(()),
+        Bench::Disk { rounds, out } => (disk::disk(&bed, rounds).await, out),
         Bench::Clean {
             rounds,
             writes,

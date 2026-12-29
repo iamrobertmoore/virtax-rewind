@@ -20,6 +20,18 @@ impl Results<'_> {
             .with_context(|| format!("cannot read {}", at.display()))?;
         serde_json::from_str(&text).with_context(|| format!("{} is no JSON", at.display()))
     }
+
+    /// What a test's log says between `from` and `to` on the line that has
+    /// both.
+    fn logged(&self, name: &str, from: &str, to: &str) -> Result<String> {
+        let at = self.0.join(name);
+        let text = std::fs::read_to_string(&at)
+            .with_context(|| format!("cannot read {}", at.display()))?;
+        text.lines()
+            .find_map(|line| line.strip_prefix(from)?.strip_suffix(to))
+            .map(str::to_owned)
+            .with_context(|| format!("{name} has no line of {from}...{to}"))
+    }
 }
 
 fn number(of: &Value, at: &str) -> Result<f64> {
@@ -73,6 +85,8 @@ pub fn parts(results: &Path) -> Result<Vec<(&'static str, String)>> {
         ("rates", rates(&results)?),
         ("by-pages", by_pages(&results)?),
         ("by-size", by_size(&results)?),
+        ("by-disk", by_disk(&results)?),
+        ("hunt", hunt(&results)?),
         ("checks", checks(&results)?),
     ])
 }
@@ -81,11 +95,22 @@ fn headline(results: &Results) -> Result<String> {
     let one = results.read("rates-1-at-once")?;
     Ok(format!(
         "**{} ms** to put a running machine back, against {} ms to make a new one from the same point. \
-         With the same work after every reset, that is **{} resets a second** against {}.\n",
+         With a command that writes {} MiB after every reset, reset and work take **{} ms** against {} ms. \
+         One after the other that is **{} a second** against {}, or {} if removing the used machine took no time.\n",
         short(number(&one, "/rewind/reset_ms/median")?),
         short(number(&one, "/start_from_a_point/reset_ms/median")?),
+        number(&one, "/work/writes_mib")?,
+        short(number(&one, "/rewind/reset_and_work_ms/median")?),
+        short(number(
+            &one,
+            "/start_from_a_point/reset_and_work_ms/median"
+        )?),
         short(number(&one, "/rewind/per_second")?),
         short(number(&one, "/start_from_a_point/per_second")?),
+        short(number(
+            &one,
+            "/start_from_a_point/per_second_were_removal_free"
+        )?),
     ))
 }
 
@@ -109,7 +134,7 @@ fn rates(results: &Results) -> Result<String> {
         }
         writeln!(
             said,
-            "| New machine, {at_once} at a time, were its removal free | | | {} |",
+            "| New machine, {at_once} at a time, not counting its removal | | | {} |",
             short(number(
                 &rates,
                 "/start_from_a_point/per_second_were_removal_free"
@@ -130,12 +155,13 @@ fn rates(results: &Results) -> Result<String> {
 fn by_pages(results: &Results) -> Result<String> {
     let curve = results.read("curve")?;
     let mut said = String::from(
-        "| Pages undone | Machine held still, median / slowest of 20 | Whole call, median / slowest of 20 |\n|---|---|---|\n",
+        "| Pages written by the command | Pages undone | Machine held still, median / slowest of 20 | Whole call, median / slowest of 20 |\n|---|---|---|---|\n",
     );
     for row in rows(&curve, "/by_pages_written_in_4_gib")? {
         writeln!(
             said,
-            "| {} | {} ms | {} ms |",
+            "| {} | {} | {} ms | {} ms |",
+            thousands(number(row, "/pages_asked")?),
             thousands(number(row, "/pages_undone_median")?),
             median_and_slowest(row, "/held_still_ms")?,
             median_and_slowest(row, "/call_ms")?,
@@ -162,12 +188,47 @@ fn by_size(results: &Results) -> Result<String> {
             )?),
         )?;
     }
-    let clean = results.read("clean-01")?;
-    writeln!(
-        said,
-        "\nThe rewinds of `clean-01.json`, in a machine of 1 GiB, had run a first command {} ms after the call began, at the median.",
-        short(number(&clean, "/until_first_exec_ms/median")?),
-    )?;
+    Ok(said)
+}
+
+fn by_disk(results: &Results) -> Result<String> {
+    let disk = results.read("disk")?;
+    let mut said = String::from(
+        "| Written to a disk since the point | Whole call, median / slowest of 10 |\n|---|---|\n",
+    );
+    for row in rows(&disk, "/by_mib_written")? {
+        writeln!(
+            said,
+            "| {} MiB | {} ms |",
+            number(row, "/mib")?,
+            median_and_slowest(row, "/call_ms")?,
+        )?;
+    }
+    Ok(said)
+}
+
+/// The hunt's story, both ways, from the same first seed.
+fn hunt(results: &Results) -> Result<String> {
+    let mut said = String::from(
+        "| Each case starts from the loaded server by | Cases a second | First crash | Cut down to |\n|---|---|---|---|\n",
+    );
+    for (file, name) in [("hunt-rewind", "a rewind"), ("hunt-fresh", "a new machine")] {
+        let hunt = results.read(file)?;
+        ensure!(
+            number(&hunt, "/seeds_from")? == 1.0,
+            "the hunt's seeds were chosen"
+        );
+        let commands = rows(&hunt, "/found/commands")?;
+        let commands: Vec<_> = commands.iter().filter_map(Value::as_str).collect();
+        writeln!(
+            said,
+            "| {name} | {} | case {}, after {} s | `{}` |",
+            short(number(&hunt, "/cases_per_second")?),
+            thousands(number(&hunt, "/found/after_cases")?),
+            short(number(&hunt, "/found/after_seconds")?),
+            commands.join("`, `"),
+        )?;
+    }
     Ok(said)
 }
 
@@ -205,6 +266,42 @@ fn checks(results: &Results) -> Result<String> {
         short(number(&soak, "/times/call_ms/median")?),
         short(number(&soak, "/times/call_ms/p99")?),
         short(number(&soak, "/times/call_ms/most")?),
+    )?;
+    let disk = results.read("disk")?;
+    writeln!(
+        said,
+        "| Two disks written at random, put back, and every file read from them again | {} of {} the same, and {} machines started from points taken after | `disk.json` |",
+        number(&disk, "/clean")?,
+        number(&disk, "/rounds")?,
+        number(&disk, "/forks_checked")?,
+    )?;
+    ensure!(
+        rows(&disk, "/failed")?.is_empty(),
+        "a disk was not put back"
+    );
+    let after = results.read("after")?;
+    writeln!(
+        said,
+        "| A machine already put back: its open TCP connection answers, it is forked, it hibernates and wakes | {}, {} and {} times | `after.json` |",
+        number(&after, "/answers_on_one_connection_open_at_the_point")?,
+        number(&after, "/forks_of_a_machine_put_back")?,
+        number(&after, "/hibernated_and_woken_after_a_rewind")?,
+    )?;
+    writeln!(
+        said,
+        "| Every byte of memory, every register and every queue compared with the point | {} by copying, {} by dropping pages | `state-copy.txt`, `state-drop.txt` |",
+        results.logged("state-copy.txt", "virtax-try: ", " restores clean")?,
+        results.logged("state-drop.txt", "virtax-try: ", " restores clean")?,
+    )?;
+    let planted = ["Page", "Register", "Queue"].map(|undone| {
+        let at = format!("virtax-try: left undone, {undone}: found ");
+        results.logged("planted.txt", &at, "")
+    });
+    let [page, register, queue] = planted;
+    writeln!(
+        said,
+        "| The same comparison with one page, one register or one queue left as it was on purpose | found {}, {} and {} | `planted.txt` |",
+        page?, register?, queue?,
     )?;
     let refusals = results.read("refusals")?;
     writeln!(

@@ -3,8 +3,8 @@
 use anyhow::{Context as _, Result, bail};
 use tokio_stream::StreamExt as _;
 use virtax::{
-    Arrival, Bytes, Client, Device, Disk, Ended, Exec, MachineHandle, MachineId, Net, NetworkId,
-    Phase, PointId, RemoveDisks, Size, Written,
+    Arrival, Block, Bytes, Client, Device, Disk, Ended, Exec, MachineHandle, MachineId, Net,
+    NetworkId, Phase, PointId, RemoveDisks, Size, Written,
 };
 
 pub const IMAGE: &str = "docker.io/library/busybox:1.37";
@@ -22,9 +22,9 @@ pub struct Bed {
 /// Where the machine keeps what it writes under `/`.
 #[derive(Clone, Copy, Debug)]
 pub enum Root {
-    /// In its memory, so that a rewind undoes it.
+    /// In its memory.
     InMemory,
-    /// On its boot disk, which no rewind puts back.
+    /// On its boot disk, as when nothing else is asked for.
     OnDisk,
 }
 
@@ -100,15 +100,22 @@ impl Bed {
 
     /// A machine made from the point, with a disk of its own.
     pub async fn fresh(&self, point: &PointId) -> Result<MachineHandle> {
+        self.fresh_with(point, None).await
+    }
+
+    /// The same, with a second disk where the point has one.
+    pub async fn fresh_with(&self, point: &PointId, data: Option<Block>) -> Result<MachineHandle> {
         let copy: Disk = self.client.point(point).boot_disk().await?;
-        let made = self
+        let mut made = self
             .client
             .machines()
             .create_from_point(point, &copy.id)
             .name("rewind-bench-fresh")
-            .net(Net::new("main", &self.network))
-            .wait()
-            .await?;
+            .net(Net::new("main", &self.network));
+        if let Some(data) = data {
+            made = made.block(data);
+        }
+        let made = made.wait().await?;
         Ok(self.client.machine(&arrived(made)?))
     }
 
@@ -164,6 +171,18 @@ pub async fn ran(machine: &MachineHandle, line: &str) -> Result<String> {
         }
     }
     bail!("{line}: its end was never said")
+}
+
+/// Waits until `line` ends well in the machine.
+pub async fn until(machine: &MachineHandle, line: &str) -> Result<()> {
+    let from = std::time::Instant::now();
+    while let Err(error) = ran(machine, line).await {
+        if from.elapsed() > std::time::Duration::from_secs(10) {
+            return Err(error).with_context(|| format!("never so: {line}"));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    Ok(())
 }
 
 /// The process on this host that holds the machine's tap, which is its vmm:

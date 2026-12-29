@@ -1039,6 +1039,37 @@ mod tests {
         }
     }
 
+    /// A rewind cuts every connection to the machine. A call made on one kept
+    /// from before, ere what drives it has run and seen that, fails, whatever
+    /// the machine would answer; so none is kept over a rewind.
+    #[tokio::test]
+    async fn a_connection_kept_over_a_rewind_fails_the_next_call_and_a_new_one_does_not() {
+        let vsock = started();
+        let open = || call::channel(vsock.connector(), call::running());
+        let which = |channel| {
+            call::call(
+                channel,
+                calling("/virtax.init.Root/Which", &WhichRequest {}),
+            )
+        };
+        let mut kept = call::Connections::default();
+        assert!(which(kept.of(false, 1, open)).await.is_ok());
+        let put_back = || {
+            let mut connections = lock(&vsock.shared.connections);
+            connections.reset();
+            connections.ready();
+        };
+
+        put_back();
+        assert!(which(kept.of(false, 1, open)).await.is_err());
+
+        kept = call::Connections::default();
+        assert!(which(kept.of(false, 1, open)).await.is_ok());
+        put_back();
+        kept = call::Connections::default();
+        assert!(which(kept.of(false, 1, open)).await.is_ok());
+    }
+
     #[tokio::test]
     async fn the_machines_failure_comes_back_untouched() {
         let vsock = started();

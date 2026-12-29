@@ -9071,10 +9071,13 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 machine,
                 point,
                 position,
+                turn,
                 rewound,
             } => {
                 caught_up(&*self.parts.cluster, position).await;
-                let _ = rewound.send(self.rewind(&machine, point.as_ref()).await);
+                if !turn.is_called_off() {
+                    let _ = rewound.send(self.rewind(&machine, point.as_ref(), &turn).await);
+                }
                 Ok(())
             }
             Asked::Forget {

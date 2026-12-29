@@ -81,6 +81,7 @@ pub enum Asked {
         point: Option<crate::names::PointId>,
         /// The asker's position: its points up to there are known here first.
         position: u64,
+        turn: Arc<Turn>,
         rewound: oneshot::Sender<Result<Rewound, NotRewound>>,
     },
     Pushed {
@@ -123,6 +124,9 @@ pub enum NotRewound {
     /// is its latest.
     NotYet,
     NotHere,
+    /// Its turn did not come while its caller waited: it was not put back,
+    /// and is not after.
+    Late,
     /// It runs on as it was, unless the words say otherwise.
     Refused(String),
 }
@@ -169,33 +173,88 @@ pub struct Asking {
     pub since: std::time::Instant,
 }
 
+/// Whether a rewind was begun or called off, whichever came first: a caller
+/// told that its machine was not put back must not see it go back after.
+#[derive(Debug, Default)]
+pub struct Turn(Mutex<Option<Begun>>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Begun {
+    Begun,
+    CalledOff,
+}
+
+impl Turn {
+    fn first(&self, now: Begun) -> bool {
+        let mut turn = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        *turn.get_or_insert(now) == now
+    }
+
+    /// Said right before the machine's memory is touched: false when nobody
+    /// waits for it any more.
+    pub fn begin(&self) -> bool {
+        self.first(Begun::Begun)
+    }
+
+    /// False when it was begun: its answer is to be waited for.
+    fn call_off(&self) -> bool {
+        self.first(Begun::CalledOff)
+    }
+
+    pub fn is_called_off(&self) -> bool {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) == Some(Begun::CalledOff)
+    }
+}
+
+/// Calls a rewind off when its caller goes away before it was begun.
+struct Waits(Arc<Turn>);
+
+impl Drop for Waits {
+    fn drop(&mut self) {
+        self.0.call_off();
+    }
+}
+
 /// Asks this worker's work about a machine, in the machine's turn, for a
 /// caller that is not another worker.
 #[derive(Clone)]
 pub struct Asks(mpsc::Sender<Asking>);
 
 impl Asks {
-    /// None when the work has ended.
+    /// None when the work has ended. One that has not begun after `within`
+    /// is called off, and never happens after.
     pub async fn rewind(
         &self,
         machine: MachineId,
         point: Option<crate::names::PointId>,
         position: u64,
+        within: std::time::Duration,
     ) -> Option<Result<Rewound, NotRewound>> {
-        let (rewound, answered) = oneshot::channel();
+        let turn = Arc::new(Turn::default());
+        let waits = Waits(Arc::clone(&turn));
+        let (rewound, mut answered) = oneshot::channel();
         let (answer, _) = oneshot::channel();
         let asking = Asking {
             asked: Asked::Rewind {
                 machine,
                 point,
                 position,
+                turn,
                 rewound,
             },
             answer,
             since: std::time::Instant::now(),
         };
-        self.0.send(asking).await.ok()?;
-        answered.await.ok()
+        let until = tokio::time::Instant::now() + within;
+        match tokio::time::timeout_at(until, self.0.send(asking)).await {
+            Ok(sent) => sent.ok()?,
+            Err(_) => return Some(Err(NotRewound::Late)),
+        }
+        match tokio::time::timeout_at(until, &mut answered).await {
+            Ok(answered) => answered.ok(),
+            Err(_) if waits.0.call_off() => Some(Err(NotRewound::Late)),
+            Err(_) => answered.await.ok(),
+        }
     }
 }
 

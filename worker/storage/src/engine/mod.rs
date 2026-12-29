@@ -19,6 +19,7 @@ pub mod serving;
 mod shared;
 mod state;
 mod store;
+mod undo;
 mod usage;
 
 use std::collections::HashMap;
@@ -49,6 +50,7 @@ pub use pool::{FilePool, LetGo, PoolFailure, PoolIo, ReadDone, WriteDone};
 pub use room::RoomKept;
 #[cfg(feature = "testing")]
 pub use store::link_into_record;
+pub use undo::Since;
 pub use virtax_host_module::Pages;
 
 pub const CHUNK: u64 = 16 << 20;

@@ -91,6 +91,10 @@ async fn by_turns(
 ) -> Result<serde_json::Value> {
     let (mut starts, mut rewinds) = (Way::default(), Way::default());
     while starts.spent < asked.span {
+        // One way's machines stand still during the other's turn.
+        if asked.rewinds {
+            try_join_all(machines.iter().map(|machine| machine.pause().wait())).await?;
+        }
         let begun = Instant::now();
         let made = (0..asked.at_once).map(|_| starting(bed, point, line, begun));
         for way in try_join_all(made).await? {
@@ -98,6 +102,7 @@ async fn by_turns(
         }
         starts.spent += begun.elapsed();
         if asked.rewinds {
+            try_join_all(machines.iter().map(|machine| machine.resume().wait())).await?;
             let begun = Instant::now();
             let put_back = machines
                 .iter()

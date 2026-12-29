@@ -2,12 +2,12 @@
 //! time the call must be refused with that reason, the machine must run on
 //! with what it had, and a new point must make it one to be put back again.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use virtax::{Block, Bytes, Conflict, Error, MachineHandle, Most, PointId, Size};
 
-use crate::bed::{Bed, Root, ran};
+use crate::bed::{Bed, Root, ran, until};
 
 const MARK: &str = "/run/of-a-refusal";
 
@@ -19,15 +19,15 @@ pub async fn refusals() -> Result<serde_json::Value> {
     for case in [
         Case::NoPoint,
         Case::AnOlderPoint,
-        Case::ItsBootDiskWritten,
-        Case::AnotherDiskWritten,
+        Case::TooMuchWritten,
+        Case::ADiskSince,
         Case::ANetSince,
         Case::ProcessorsSince,
         Case::MemorySince,
         Case::Stopped,
     ] {
         let root = match case {
-            Case::ItsBootDiskWritten => Root::OnDisk,
+            Case::TooMuchWritten => Root::OnDisk,
             _ => Root::InMemory,
         };
         let up = "until [ -s /run/count ]; do sleep 0.01; done";
@@ -46,8 +46,8 @@ pub async fn refusals() -> Result<serde_json::Value> {
 enum Case {
     NoPoint,
     AnOlderPoint,
-    ItsBootDiskWritten,
-    AnotherDiskWritten,
+    TooMuchWritten,
+    ADiskSince,
     ANetSince,
     ProcessorsSince,
     MemorySince,
@@ -55,15 +55,6 @@ enum Case {
 }
 
 impl Case {
-    /// Whether to try again with a new point: a file system on a disk writes
-    /// some of it on its own a while after it is mounted or written to, and
-    /// such a machine goes back once that is done.
-    fn settles(self, why: &str, from: Instant) -> bool {
-        matches!(self, Self::ItsBootDiskWritten | Self::AnotherDiskWritten)
-            && why.contains("was written since")
-            && from.elapsed() < Duration::from_secs(30)
-    }
-
     /// Brings it about, and answers what the refusal said.
     async fn brought_about(self, bed: &Bed) -> Result<String> {
         let machine = bed.client.machine(&bed.machine);
@@ -80,32 +71,19 @@ impl Case {
                 to = points.first().cloned();
                 "its latest point is"
             }
-            Self::ItsBootDiskWritten => {
+            Self::TooMuchWritten => {
                 points.push(point().await?);
-                ran(&machine, "echo x >/root/written; sync").await?;
-                "was written since"
+                crate::disk::too_much(&machine).await?;
+                "to its disks since"
             }
-            Self::AnotherDiskWritten => {
+            Self::ADiskSince => {
+                points.push(point().await?);
                 let disk = bed.client.disks().from_image(crate::bed::IMAGE);
                 let disk = disk.wait().await?;
                 let block = Block::new("data", &disk.id).mount_at("/data");
                 machine.plug(block).await?;
                 until(&machine, "grep -q ' /data ' /proc/mounts").await?;
-                let from = Instant::now();
-                loop {
-                    points.push(point().await?);
-                    match machine.rewind().await {
-                        Ok(_) => break,
-                        Err(Error::Conflict(Conflict::CannotRewind { why, .. }))
-                            if self.settles(&why, from) =>
-                        {
-                            ran(&machine, "sync; sleep 1").await?;
-                        }
-                        Err(other) => return Err(other).context("with a disk not written"),
-                    }
-                }
-                ran(&machine, "echo x >/data/written; sync").await?;
-                "was written since"
+                "no longer built as it was then"
             }
             Self::ANetSince => {
                 points.push(point().await?);
@@ -158,20 +136,9 @@ impl Case {
             .context("the refused machine lost what it had")?;
         tokio::time::sleep(Duration::from_millis(50)).await;
         ensure!(counted(&machine).await? > count, "its process stands still");
-        let from = Instant::now();
-        loop {
-            points.push(point().await?);
-            ran(&machine, &format!("rm {MARK}")).await?;
-            match machine.rewind().await {
-                Ok(_) => break,
-                Err(Error::Conflict(Conflict::CannotRewind { why, .. }))
-                    if self.settles(&why, from) =>
-                {
-                    ran(&machine, &format!("echo x >{MARK}; sync; sleep 1")).await?;
-                }
-                Err(other) => return Err(other).context("after a new point"),
-            }
-        }
+        points.push(point().await?);
+        ran(&machine, &format!("rm {MARK}")).await?;
+        machine.rewind().await.context("after a new point")?;
         ran(&machine, &format!("test -s {MARK}"))
             .await
             .context("it is not as at the new point")?;
@@ -206,13 +173,4 @@ async fn refused(machine: &MachineHandle, to: Option<PointId>) -> Result<String>
         Err(other) => bail!("refused another way: {other:?}"),
         Ok(_) => bail!("it was put back"),
     }
-}
-
-async fn until(machine: &MachineHandle, line: &str) -> Result<()> {
-    let from = Instant::now();
-    while ran(machine, line).await.is_err() {
-        ensure!(from.elapsed() < Duration::from_secs(10), "never so: {line}");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    Ok(())
 }

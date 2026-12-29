@@ -1781,6 +1781,99 @@ fn a_freeze_while_writing_splits_the_writes_at_the_order() {
     )));
 }
 
+/// What a volume wrote since its latest freeze is undone in place, round after
+/// round: it reads as at the freeze, here and from the pool, and goes on to be
+/// written and frozen like any other.
+#[test]
+fn a_volume_undone_reads_as_at_its_latest_freeze_everywhere() {
+    let place = Place::new(512 * MIB, 64 * MIB, 16 * MIB);
+    let size = 16 * MIB;
+    let (v, first, second) = (
+        VolumeName::from("v"),
+        LayerName::from("v-1"),
+        LayerName::from("v-2"),
+    );
+    place.record.put("v", size, &[], Some("v-0"), None);
+    let engine = place.worker("worker-0");
+    let disk = engine.warm(&v).expect("warm");
+    let everything = |disk: &Disk| {
+        let mut bytes = vec![0; size as usize];
+        disk.read(0, &mut bytes).expect("a read");
+        bytes
+    };
+    disk.write(0, &pattern(1, (5 * MIB) as usize))
+        .expect("a write");
+    disk.write_zeroes(MIB, 3 * 4096).expect("zeroes");
+    engine.freeze(&v, first.clone()).expect("freeze");
+    let then = everything(&disk);
+    let since = engine.since(&v, u64::MAX).expect("since");
+    assert_eq!((&since.live, since.bytes), (&first, 0));
+    assert_eq!(since.top, Some(LayerName::from("v-0")));
+
+    let soon = || Instant::now() + Duration::from_secs(30);
+    let mut random = 0x9e37_79b9_7f4a_7c15u64;
+    let mut draw = |below: u64| {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        random % below
+    };
+    for round in 0..40 {
+        let mut touched = vec![false; (size / 512) as usize];
+        for _ in 0..30 {
+            let sectors = 1 + draw(120);
+            let sector = draw(size / 512 - sectors);
+            match draw(4) {
+                0 => disk.write_zeroes(sector * 512, sectors * 512),
+                1 => disk.discard(sector * 512, sectors * 512),
+                _ => disk.write(sector * 512, &pattern(round + 2, (sectors * 512) as usize)),
+            }
+            .expect("a write");
+            touched[sector as usize..(sector + sectors) as usize].fill(true);
+        }
+        let bytes = touched.iter().filter(|touched| **touched).count() as u64 * 512;
+        assert!(everything(&disk) != then, "round {round} changed nothing");
+        assert_eq!(engine.since(&v, u64::MAX).expect("since").bytes, bytes);
+        assert!(
+            engine.undo(&v, &second, soon()).is_err(),
+            "another layer's name"
+        );
+        assert_eq!(engine.undo(&v, &first, soon()).expect("undo"), bytes);
+        assert!(everything(&disk) == then, "round {round} is not undone");
+        assert_eq!(engine.undo(&v, &first, soon()).expect("again"), 0);
+    }
+
+    // One given no time undoes nothing, says so, and leaves it to the next.
+    disk.write(MIB, &pattern(8, 8192)).expect("a write");
+    assert!(engine.undo(&v, &first, Instant::now()).is_err());
+    assert_eq!(engine.since(&v, u64::MAX).expect("since").bytes, 8192);
+    assert_eq!(engine.undo(&v, &first, soon()).expect("undo"), 8192);
+    assert!(everything(&disk) == then);
+
+    // Written again and frozen: what the next undo goes back to.
+    disk.write(8 * MIB, &pattern(9, 8192)).expect("a write");
+    let everywhere = everything(&disk);
+    engine.freeze(&v, second.clone()).expect("freeze");
+    disk.write(0, &pattern(10, MIB as usize)).expect("a write");
+    assert!(
+        engine.undo(&v, &first, soon()).is_err(),
+        "it was frozen since"
+    );
+    assert_eq!(engine.undo(&v, &second, soon()).expect("undo"), MIB);
+    assert!(everything(&disk) == everywhere);
+
+    // The pool has the same, for another worker.
+    settle(&engine);
+    engine.freeze(&v, LayerName::from("v-3")).expect("freeze");
+    settle(&engine);
+    place
+        .record
+        .put("copy", size, &["v-0", "v-1", "v-2"], None, None);
+    let other = place.worker("worker-1");
+    let copy = other.warm(&VolumeName::from("copy")).expect("warm");
+    assert!(everything(&copy) == everywhere, "the pool has it otherwise");
+}
+
 #[test]
 fn readers_of_one_chunk_share_one_fetch_and_the_first_bytes_come_first() {
     let place = Place::new(512 * MIB, 64 * MIB, 16 * MIB);

@@ -1,15 +1,23 @@
 //! A machine put back to its latest point where it runs: what the worker asks
 //! of the vmm and the storage server, and what it refuses.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use super::*;
 use crate::peers::{Asks, NotRewound, Rewound};
 
-/// A storage server that says whether the disks it is asked of were written.
+/// A storage server that says what the disks it is asked of wrote, and undoes
+/// it.
 #[derive(Clone, Default)]
 struct Disks {
-    written: Arc<AtomicBool>,
+    /// The bytes each wrote.
+    written: Arc<AtomicU64>,
+    /// How many times it was asked to undo them, and how many of the next
+    /// ones it fails.
+    undone: Arc<AtomicUsize>,
+    failing: Arc<AtomicUsize>,
+    /// How long each answer takes it.
+    slow_ms: Arc<AtomicU64>,
     /// How many times they were frozen again.
     frozen: Arc<AtomicUsize>,
     /// It takes the question and never answers.
@@ -25,6 +33,7 @@ impl virtax_storage::storage_server::Storage for Disks {
         if self.silent.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
         }
+        self.takes_its_time().await;
         let frozen = self.frozen.load(Ordering::SeqCst);
         Ok(Response::new(virtax_storage::WrittenAnswer {
             volumes: request
@@ -35,10 +44,44 @@ impl virtax_storage::storage_server::Storage for Disks {
                     volume,
                     live: format!("live{frozen}"),
                     top: "top".into(),
-                    written: self.written.load(Ordering::SeqCst),
+                    bytes: self.written.load(Ordering::SeqCst),
                 })
                 .collect(),
         }))
+    }
+
+    async fn undo(
+        &self,
+        request: Request<virtax_storage::UndoRequest>,
+    ) -> Result<Response<virtax_storage::UndoAnswer>, Status> {
+        self.takes_its_time().await;
+        let frozen = self.frozen.load(Ordering::SeqCst);
+        assert_eq!(
+            request.into_inner().volumes,
+            [virtax_storage::undo_request::Volume {
+                volume: "m.root".into(),
+                live: format!("live{frozen}"),
+            }]
+        );
+        self.undone.fetch_add(1, Ordering::SeqCst);
+        let fails = self
+            .failing
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            });
+        match fails {
+            Ok(_) => Err(Status::unavailable("a write failed")),
+            Err(_) => Ok(Response::new(virtax_storage::UndoAnswer {
+                bytes: self.written.swap(0, Ordering::SeqCst),
+            })),
+        }
+    }
+}
+
+impl Disks {
+    async fn takes_its_time(&self) {
+        let slow = self.slow_ms.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(slow)).await;
     }
 }
 
@@ -186,10 +229,18 @@ impl Bed {
 
     /// As the worker's own service asks: again while a point is to come.
     async fn rewind(&self, point: Option<&str>) -> Result<Rewound, NotRewound> {
+        self.rewind_within(point, Duration::from_secs(10)).await
+    }
+
+    async fn rewind_within(
+        &self,
+        point: Option<&str>,
+        within: Duration,
+    ) -> Result<Rewound, NotRewound> {
         for _ in 0..1000 {
             let answered = self
                 .asks
-                .rewind("m".into(), point.map(Into::into), 0)
+                .rewind("m".into(), point.map(Into::into), 0, within)
                 .await
                 .expect("the work goes on");
             match answered {
@@ -273,23 +324,109 @@ async fn a_machine_goes_back_to_its_latest_point_alone() {
     let refused = why(bed.rewind(Some("p")).await);
     assert!(refused.contains("its latest point is q"), "{refused}");
     assert_eq!(bed.rewind(Some("q")).await.unwrap().point, "q".into());
-    let nowhere = bed.asks.rewind("nobody".into(), None, 0).await.unwrap();
+    let nowhere = bed
+        .asks
+        .rewind("nobody".into(), None, 0, Duration::from_secs(10))
+        .await
+        .unwrap();
     assert_eq!(nowhere, Err(NotRewound::NotHere));
     assert_eq!(bed.vmm(|held| held.rewinds.len()), 1);
 }
 
-/// A machine whose disk was written since is refused before its memory is
-/// touched, and runs on; its point is as good as before once it was not.
+/// What a machine wrote to its disk since the point is undone after its
+/// memory, and only then: asked again when it fails once.
 #[tokio::test]
-async fn a_machine_whose_disk_was_written_runs_on_as_it_was() {
+async fn a_machine_s_disk_goes_back_with_it() {
     let bed = Bed::running().await;
     bed.capture("p").await;
     bed.rewind(None).await.unwrap();
-    bed.disks.written.store(true, Ordering::SeqCst);
+    assert_eq!(bed.disks.undone.load(Ordering::SeqCst), 0);
+    bed.disks.written.store(4096, Ordering::SeqCst);
+    bed.rewind(None).await.unwrap();
+    assert_eq!(bed.disks.undone.load(Ordering::SeqCst), 1);
+    bed.disks.written.store(4096, Ordering::SeqCst);
+    bed.disks.failing.store(1, Ordering::SeqCst);
+    bed.rewind(None).await.unwrap();
+    assert_eq!(bed.disks.undone.load(Ordering::SeqCst), 3);
+    assert!(bed.runs());
+    assert_eq!(bed.vmm(|held| held.rewinds.len()), 3);
+}
+
+/// A machine that wrote too much is refused before its memory is touched.
+#[tokio::test]
+async fn a_machine_that_wrote_too_much_to_its_disk_runs_on_as_it_was() {
+    let bed = Bed::running().await;
+    bed.capture("p").await;
+    bed.rewind(None).await.unwrap();
+    bed.disks.written.store((1 << 30) + 512, Ordering::SeqCst);
     let refused = why(bed.rewind(None).await);
-    assert!(refused.contains("m.root was written since"), "{refused}");
+    assert!(refused.contains("at most 1024 are undone"), "{refused}");
     assert!(bed.runs());
     assert_eq!(bed.vmm(|held| held.rewinds.len()), 1);
+    assert_eq!(bed.disks.undone.load(Ordering::SeqCst), 0);
+}
+
+/// Memory of the point on a disk that is not of the point never runs.
+#[tokio::test]
+async fn a_machine_whose_disk_is_not_undone_never_runs_on() {
+    let bed = Bed::running().await;
+    bed.capture("p").await;
+    bed.rewind(None).await.unwrap();
+    bed.vmm(|held| held.ran = false);
+    bed.disks.written.store(4096, Ordering::SeqCst);
+    bed.disks.failing.store(2, Ordering::SeqCst);
+    let refused = why(bed.rewind(None).await);
+    assert!(refused.contains("its disks only in part"), "{refused}");
+    let ran = bed
+        .processes
+        .running
+        .lock()
+        .unwrap()
+        .values()
+        .any(|(_, vmm)| {
+            let held = vmm.0.lock().unwrap();
+            held.rewinds.len() == 2 && held.ran
+        });
+    assert!(!ran, "what was put back in part does not run");
+}
+
+/// A caller told that the turn did not come never sees its machine go back
+/// after; one whose rewind was begun by then is told how it ended.
+#[tokio::test]
+async fn a_rewind_nobody_waits_for_never_happens() {
+    let bed = Bed::running().await;
+    bed.capture("p").await;
+    bed.rewind(None).await.unwrap();
+    bed.disks.slow_ms.store(400, Ordering::SeqCst);
+    let late = bed.rewind_within(None, Duration::from_millis(100)).await;
+    assert_eq!(late, Err(NotRewound::Late));
+    bed.disks.slow_ms.store(0, Ordering::SeqCst);
+    // The next is answered after the one called off has ended.
+    bed.rewind(None).await.unwrap();
+    assert!(bed.runs());
+    assert_eq!(bed.vmm(|held| held.rewinds.len()), 2);
+
+    bed.disks.written.store(4096, Ordering::SeqCst);
+    bed.disks.slow_ms.store(400, Ordering::SeqCst);
+    bed.rewind_within(None, Duration::from_millis(600))
+        .await
+        .expect("begun before its caller would have gone");
+    assert_eq!(bed.vmm(|held| held.rewinds.len()), 3);
+}
+
+/// A vmm that holds its machine and says that its disks would not be quiet:
+/// the machine runs on.
+#[tokio::test]
+async fn a_machine_whose_disks_are_not_quiet_runs_on() {
+    let bed = Bed::running().await;
+    bed.capture("p").await;
+    bed.rewind(None).await.unwrap();
+    bed.vmm(|held| held.fails_pause = Some(Status::unavailable("a request is out")));
+    let refused = why(bed.rewind(None).await);
+    assert!(refused.contains("a request is out"), "{refused}");
+    assert!(bed.runs());
+    bed.rewind(None).await.unwrap();
+    assert_eq!(bed.vmm(|held| held.rewinds.len()), 2);
 }
 
 /// What the vmm refuses with nothing changed leaves the machine running, and

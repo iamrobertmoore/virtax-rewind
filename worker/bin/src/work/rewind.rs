@@ -5,8 +5,10 @@
 //! freeze put on top; anything that froze it since (another point, a move or
 //! a hibernation cut short) put others there, and it is refused.
 //!
-//! Its disks are not put back: a machine one of whose disks was written since
-//! is refused, and runs on as it was.
+//! Its disks go back with it: what each wrote since the point's freeze is
+//! undone by the storage server, after the memory. Until the memory is
+//! touched the machine can still be refused, and runs on as it was; so what
+//! an undo of the disks needs to read is read by then.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -15,7 +17,7 @@ use virtax_vmm as vmm;
 
 use super::{Cluster, Hand, HeldRegion, Moment, Processes, Steer, alter, lock, moment_told, runs};
 use crate::names::*;
-use crate::peers::{NotRewound, Rewound};
+use crate::peers::{NotRewound, Rewound, Turn};
 use crate::state::{Disk, Kept, Machine, Phase, Saved, State, Taken};
 
 type Storage = virtax_storage::storage_client::StorageClient<tonic::transport::Channel>;
@@ -25,9 +27,19 @@ type Storage = virtax_storage::storage_client::StorageClient<tonic::transport::C
 /// never again are kept too. One rewind in this many gives all of them up.
 const SHEDS_EVERY: u32 = 256;
 
-/// How long the storage server is given to say whether the machine's disks
-/// were written.
+/// How long the storage server is given to say what the machine's disks wrote
+/// and to read what lies below it.
 const STORAGE_ANSWERS: Duration = Duration::from_secs(5);
+
+/// How long it goes on undoing that, all of which it can read from this
+/// worker's own disk, before it gives up; and how long its answer is waited
+/// for, a last write of a log over its bound included.
+const STORAGE_UNDOES: Duration = Duration::from_secs(20);
+const STORAGE_UNDONE: Duration = Duration::from_secs(35);
+
+/// A machine that wrote more than this to its disks since the point is
+/// refused: it is held still while they are undone.
+const DISKS_MOST: u64 = 1 << 30;
 
 /// The point taken last of a machine that still runs in the vmm it was taken
 /// of.
@@ -80,38 +92,49 @@ impl Latest {
             })
     }
 
-    /// Why the machine's disks are not what they were at the point, by what
-    /// their storage server says of them; None when they are.
+    /// What is to be undone on the machine's disks for them to be what they
+    /// were at the point, by what their storage server says of them; or why
+    /// they cannot be.
     fn disks_since(
         &mut self,
         disks: &[Disk],
         said: Vec<virtax_storage::written_answer::Volume>,
-    ) -> Option<String> {
+    ) -> Result<Vec<virtax_storage::undo_request::Volume>, String> {
+        let bytes: u64 = said.iter().map(|said| said.bytes).sum();
+        let mut undo = Vec::new();
         for disk in disks {
             let volume = disk.volume.0.as_str();
             let Some(said) = said.iter().find(|said| said.volume == volume) else {
-                return Some(format!(
+                return Err(format!(
                     "its storage server says nothing of its disk {volume}"
                 ));
             };
-            if said.written {
-                return Some(format!(
-                    "its disk {volume} was written since, and no disk is put back: a machine made with VIRTAX_ROOT=memory writes none under /"
-                ));
-            }
-            // Not written since it was last frozen: which must be for this
-            // point. The layer below it may be merged into another after,
-            // and the one it writes to then stays.
+            // What it wrote is said since it was last frozen: which must be
+            // for this point. The layer below it may be merged into another
+            // after, and the one it writes to then stays.
             let known = self.lives.get(volume);
             let top = self.tops.get(&disk.name);
             if known.is_some_and(|live| *live != said.live)
                 || (known.is_none() && top.is_some_and(|top| top.0 != said.top))
             {
-                return Some(format!("its disk {volume} was frozen again since"));
+                return Err(format!("its disk {volume} was frozen again since"));
             }
             self.lives.insert(volume.to_owned(), said.live.clone());
+            if said.bytes > 0 {
+                undo.push(virtax_storage::undo_request::Volume {
+                    volume: volume.to_owned(),
+                    live: said.live.clone(),
+                });
+            }
         }
-        None
+        if bytes > DISKS_MOST {
+            return Err(format!(
+                "it wrote {} MiB to its disks since, and at most {} are undone",
+                bytes >> 20,
+                DISKS_MOST >> 20
+            ));
+        }
+        Ok(undo)
     }
 
     fn undo(&self) -> vmm::rewind_request::Undo {
@@ -143,6 +166,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         &mut self,
         id: &MachineId,
         point: Option<&PointId>,
+        turn: &Turn,
     ) -> Result<Rewound, NotRewound> {
         let asked = Instant::now();
         if let Some(why) = self.parts.cluster.held() {
@@ -163,7 +187,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .hold(id)
             .map_err(|why| refused(format!("{why:#}")))?;
         self.may_rewind(id, &state, &found, point)?;
-        let rewound = self.rewind_held(id, &found).await;
+        let rewound = self.rewind_held(id, &found, turn).await;
         drop(still);
         let (rewound, times) = rewound?;
         self.tell(id, &found);
@@ -231,6 +255,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         &mut self,
         id: &MachineId,
         found: &Machine,
+        turn: &Turn,
     ) -> Result<(Rewound, Vec<String>), NotRewound> {
         let mut last = Instant::now();
         let mut times = Vec::new();
@@ -253,9 +278,13 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .await;
         if let Err(status) = paused {
             let why = format!("its vmm refused to pause it: {}", status.message());
-            // It may hold it all the same: a machine that runs refuses this.
-            if let Err(status) = running.orders.resume(vmm::ResumeRequest {}).await {
-                tracing::debug!(%id, why = status.message(), "a machine that was not paused is not resumed");
+            // It may hold it all the same, as when only its disks would not
+            // be quiet: it is let run on, and tried again if it does not.
+            if let Err(status) = running.orders.resume(vmm::ResumeRequest {}).await
+                && !runs_already(&status)
+            {
+                running.phase = Phase::Paused;
+                self.runs_on(id).await?;
             }
             return Err(refused(why));
         }
@@ -273,7 +302,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 let storage = latest
                     .storage
                     .get_or_insert_with(|| Storage::new(virtax_program::unix_channel(&blocks)));
-                let asked = storage.written(virtax_storage::WrittenRequest { volumes });
+                let asked = storage.written(virtax_storage::WrittenRequest {
+                    volumes,
+                    most: DISKS_MOST,
+                });
                 // The machine is held still meanwhile.
                 match tokio::time::timeout(STORAGE_ANSWERS, asked).await {
                     Ok(answer) => answer.map(|answer| answer.into_inner().volumes),
@@ -284,16 +316,23 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             }
         };
         mark("disks");
-        let refusal = match said {
+        let disks = match said {
             Ok(said) => latest.disks_since(&found.disks, said),
-            Err(status) => Some(format!(
-                "its storage server does not say whether its disks were written: {}",
+            Err(status) => Err(format!(
+                "its storage server does not say what its disks wrote: {}",
                 status.message()
             )),
         };
-        if let Some(why) = refusal {
+        let disks = match disks {
+            Ok(disks) => disks,
+            Err(why) => {
+                self.runs_on(id).await?;
+                return Err(refused(why));
+            }
+        };
+        if !turn.begin() {
             self.runs_on(id).await?;
-            return Err(refused(why));
+            return Err(NotRewound::Late);
         }
         let undo = latest.undo();
         let rewound = running
@@ -309,6 +348,20 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             Ok(rewound) => rewound.into_inner(),
             Err(status) => return Err(self.not_rewound(id, &status).await),
         };
+        if !disks.is_empty()
+            && let Some(storage) = &mut latest.storage
+        {
+            let undone = undone(storage, disks).await;
+            mark("undo");
+            if let Err(why) = undone {
+                return Err(self
+                    .stopped(
+                        id,
+                        &format!("its memory was put back and its disks only in part: {why}"),
+                    )
+                    .await);
+            }
+        }
         latest.rewinds = latest.rewinds.wrapping_add(1);
         let point = latest.point.clone();
         self.forget_since();
@@ -381,7 +434,12 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 Err(not) => not,
             };
         }
-        tracing::error!(%id, why = status.message(), "a rewind was not made whole: the machine is stopped, and starts again from its disks");
+        self.stopped(id, status.message()).await
+    }
+
+    /// Stops a machine put back in part: it never runs on as it is.
+    async fn stopped(&mut self, id: &MachineId, why: &str) -> NotRewound {
+        tracing::error!(%id, why, "a rewind was not made whole: the machine is stopped, and starts again from its disks");
         if let Some(running) = self.running.as_mut() {
             running.latest = None;
         }
@@ -389,8 +447,38 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             tracing::error!(%id, "it could not be stopped either, and its vmm never lets it run on: {error:#}");
         }
         refused(format!(
-            "{}; it was stopped and starts again from its disks: a machine can be started from the point",
-            status.message()
+            "{why}; it was stopped, and starts again from its disks as they are: a machine can be started from the point"
         ))
     }
+}
+
+/// Whether a vmm refused to resume its machine because it runs.
+fn runs_already(status: &tonic::Status) -> bool {
+    virtax_program::failure_detail::<virtax_machine::proto::WrongPhase>(
+        status,
+        "virtax.machine.WrongPhase",
+    )
+    .is_some_and(|wrong| wrong.phase == i32::from(virtax_machine::proto::Phase::Running))
+}
+
+/// Has the storage server undo `volumes`. Asked once more when it fails: what
+/// it undid by then stays undone, and it goes on with the rest.
+async fn undone(
+    storage: &mut Storage,
+    volumes: Vec<virtax_storage::undo_request::Volume>,
+) -> Result<(), String> {
+    let mut why = String::new();
+    for _ in 0..2 {
+        let asked = storage.undo(virtax_storage::UndoRequest {
+            volumes: volumes.clone(),
+            within_ms: STORAGE_UNDOES.as_millis() as u64,
+        });
+        why = match tokio::time::timeout(STORAGE_UNDONE, asked).await {
+            Ok(Ok(_)) => return Ok(()),
+            Ok(Err(status)) => status.message().to_owned(),
+            Err(_) => String::from("the storage server did not answer in time"),
+        };
+        tracing::warn!(why, "what a machine wrote to its disks was not undone");
+    }
+    Err(why)
 }

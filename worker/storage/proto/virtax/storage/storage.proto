@@ -12,10 +12,15 @@ service Storage {
   // What this storage server serves and follows now: read only, for a
   // worker that is being emptied before a rollout.
   rpc Serving(ServingRequest) returns (ServingAnswer);
-  // Whether each of these volumes was written since it was last frozen: read
-  // only. The asker holds the machine that writes them still. A storage
-  // server of a build before answers Unimplemented.
+  // How much each of these volumes wrote since it was last frozen: read only.
+  // The asker holds the machine that writes them still. What an Undo would
+  // read is on this worker's disk by the answer. A storage server of a build
+  // before answers Unimplemented.
   rpc Written(WrittenRequest) returns (WrittenAnswer);
+  // Undoes what these volumes wrote since they were last frozen: each reads
+  // as it did then. The asker holds the machine that writes them still. One
+  // that failed may have undone a part; asked again, it undoes the rest.
+  rpc Undo(UndoRequest) returns (UndoAnswer);
 }
 
 message ServingRequest {}
@@ -32,6 +37,9 @@ message ServingAnswer {
 
 message WrittenRequest {
   repeated string volumes = 1;
+  // A volume that wrote more bytes than this is not undone: nothing below is
+  // read for it.
+  uint64 most = 2;
 }
 
 message WrittenAnswer {
@@ -41,10 +49,26 @@ message WrittenAnswer {
     string live = 2;
     // The frozen layer right below it; empty for a volume with none.
     string top = 3;
-    bool written = 4;
+    // What it wrote since it was last frozen, or since that was undone last.
+    uint64 bytes = 4;
   }
   // One for each volume asked about, in the order asked.
   repeated Volume volumes = 1;
+}
+
+message UndoRequest {
+  message Volume {
+    string volume = 1;
+    // The layer its writes go to: another one now is refused.
+    string live = 2;
+  }
+  repeated Volume volumes = 1;
+  // It gives up after this long, and writes nothing after.
+  uint64 within_ms = 2;
+}
+
+message UndoAnswer {
+  uint64 bytes = 1;
 }
 
 message AnyLayer {

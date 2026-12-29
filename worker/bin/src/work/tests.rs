@@ -1057,6 +1057,8 @@ struct Held {
     rewound_own: Vec<String>,
     /// What it answers a rewind with, when not that it made it.
     refuses_rewind: Option<Status>,
+    /// The next pause fails with this, the machine held all the same.
+    fails_pause: Option<Status>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1691,6 +1693,10 @@ impl Vmm for FakeVmm {
         if let Some(machine) = lost {
             PAUSE_REPLY_LOST.lock().unwrap().insert(machine);
             return Err(Status::unavailable("the answer was lost on the way"));
+        }
+        let fails = self.0.lock().unwrap().fails_pause.take();
+        if let Some(failed) = fails {
+            return Err(failed);
         }
         paused
     }

@@ -1599,6 +1599,9 @@ impl vmm_server::Vmm for Orders {
                 NotRewound::Refused(why) => not_rewound(format!("{why:#}")),
                 NotRewound::Torn(why) => torn(format!("{why:#}")),
             })?;
+            // Init has none of the connections of the time given up: a call
+            // made on one before it is seen to be cut would fail.
+            held.connections = crate::call::Connections::default();
             let steps: Vec<String> = rewound
                 .steps
                 .iter()
