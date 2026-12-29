@@ -1,0 +1,62 @@
+#!/bin/bash
+# Boots a machine under this checkout's monitor, puts it back over and over,
+# and looks it over whole after each time: every byte of its memory, its
+# registers, its devices and their queues. Then it leaves one thing undone on
+# purpose, which must be found, and tries what a processor remembers of page
+# tables that are no longer there.
+#
+# It loads the host module into the kernel that runs: use a machine that you
+# can throw away, with no virtax on it, such as a CI runner. It needs x86-64,
+# KVM, sudo without a password, the headers of the running kernel, and what
+# ./setup --release installs.
+#
+#   rewind/try-state [ROUNDS]     100 unless given
+set -euo pipefail
+cd "$(dirname "$0")/.."
+rounds=${1:-100}
+
+stops() {
+    echo "rewind: $*" >&2
+    exit 1
+}
+[ "$(uname -m)" = x86_64 ] || stops "it is for x86-64"
+[ -e /dev/kvm ] || stops "there is no /dev/kvm here"
+! grep -q '^virtax_host ' /proc/modules || stops "virtax's host module is loaded here: use another machine"
+headers=/lib/modules/$(uname -r)/build
+[ -e "$headers/include/config/auto.conf" ] || stops "the kernel's headers are missing: sudo apt install linux-headers-$(uname -r)"
+
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH:/usr/sbin:/sbin"
+export VIRTAX_KERNEL_HEADERS=$headers CARGO_TARGET_DIR=$PWD/target/rewind-state
+guest=$PWD/target/virtax-try/guest
+worker/vmm/try/guest "$guest"
+said=$(cargo test --release --config profile.release.lto=false --config profile.release.codegen-units=64 \
+    -p virtax-vmm --test rewind --no-run --message-format=json)
+test=$(grep -o '"executable":"[^"]*/rewind-[^"]*"' <<<"$said" | cut -d'"' -f4)
+module=$(find "$CARGO_TARGET_DIR/release/build" -path '*/out/module/virtax_host.ko' -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
+[ -x "$test" ] && [ -n "$module" ] || stops "the test or the module was not built"
+
+tap=vtry0
+ends() {
+    sudo ip link del "$tap" 2>/dev/null || true
+    sudo rmmod virtax_host || true
+}
+trap ends EXIT
+sudo insmod "$module"
+sudo ip tuntap add "$tap" mode tap multi_queue vnet_hdr
+sudo ip addr add 10.99.0.1/24 dev "$tap"
+sudo ip link set "$tap" up
+
+echo "rewind: $(uname -r), $(sed -n 's/^model name\t*: //p' /proc/cpuinfo | head -1)"
+tries() {
+    local name=$1
+    shift
+    echo "rewind: $name $*"
+    sudo env NO_COLOR=1 VIRTAX_TRY_KERNEL="$guest/vmlinuz" VIRTAX_TRY_ROOT="$guest/root.ext4" VIRTAX_TRY_TAP="$tap" "$@" \
+        "$test" --ignored --nocapture --exact "$name" </dev/null 2>&1 |
+        { grep -a -E '^virtax-try: |^test |panicked|assert|left:|right:' || true; }
+}
+state=a_machine_put_back_in_place_is_what_it_was
+tries "$state" VIRTAX_TRY_ROUNDS="$rounds" VIRTAX_TRY_REVERT=copy
+tries "$state" VIRTAX_TRY_ROUNDS="$rounds" VIRTAX_TRY_REVERT=drop
+tries what_a_rewind_leaves_undone_is_always_found VIRTAX_TRY_ROUNDS=10
+tries no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000

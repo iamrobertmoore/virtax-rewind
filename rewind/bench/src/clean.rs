@@ -176,7 +176,7 @@ impl Checked {
             "pages_median": self.pages.get(self.pages.len() / 2),
             "held_still_ms": self.held.said(),
             "call_ms": self.calls.said(),
-            "until_first_exec_ms": self.first.said(),
+            "until_the_machine_said_what_it_has_ms": self.first.said(),
             "call_of_one_in_256_that_drops_every_page_ms": self.dropping.said(),
         }))
     }

@@ -1,0 +1,44 @@
+#!/bin/bash
+# Tries the kernel part of the rewind in a virtual machine, so that the
+# module is never loaded into the kernel of the host: Ubuntu's kernel 7.0 is
+# fetched, the module is built for it, and the tests of the module that undo
+# a layer run under it. It needs x86-64, KVM and QEMU, and what ./setup
+# --release installs. Any test of the module by a part of its name:
+#
+#   rewind/try-module           the tests of the revert
+#   rewind/try-module freeze    others
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+release=7.0.0-56
+build=7.0.0-56.56
+# The archive as it was that day, which keeps what the live one lets go of.
+from=https://snapshot.ubuntu.com/ubuntu/20261228T000000Z/pool/main/l/linux
+packages=(
+    "5838a4261e0cd28c4ad307dc16dd376fd3e1ab1c2975d292c0908ee448e45893  linux-headers-$release-generic_${build}_amd64.deb"
+    "8f1c8403525f9c9dfb3de3b2df3c3e7ff457280235b900f5c677a5a231881c5b  linux-headers-${release}_${build}_all.deb"
+    "c0a30d033987fd1094885e54e45686088e45e0693b02978e7f39e32964c4b9dd  linux-image-unsigned-$release-generic_${build}_amd64.deb"
+)
+
+[ "$(uname -m)" = x86_64 ] || { echo "rewind: it is for x86-64" >&2; exit 1; }
+for needed in qemu-system-x86_64 dpkg-deb mkfs.ext4 cpio; do
+    PATH=$PATH:/usr/sbin:/sbin command -v "$needed" >/dev/null || { echo "rewind: there is no $needed here" >&2; exit 1; }
+done
+[ -e /dev/kvm ] || { echo "rewind: there is no /dev/kvm here" >&2; exit 1; }
+
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+tree=$PWD/target/rewind-kernel
+if [ ! -e "$tree/vmlinuz" ]; then
+    mkdir -p "$tree/root"
+    for package in "${packages[@]}"; do
+        name=${package##* }
+        curl -fsSL --retry 3 -o "$tree/$name" "$from/$name"
+        (cd "$tree" && echo "$package" | sha256sum --check --quiet)
+        dpkg-deb -x "$tree/$name" "$tree/root"
+        rm "$tree/$name"
+    done
+    ln -sfn "root/usr/src/linux-headers-$release-generic" "$tree/linux"
+    ln -sfn "root/boot/vmlinuz-$release-generic" "$tree/vmlinuz"
+fi
+
+VIRTAX_TRY_FILTER=${1:-revert} worker/kernel/try/in-vm "$tree"

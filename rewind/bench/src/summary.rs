@@ -173,15 +173,16 @@ fn by_pages(results: &Results) -> Result<String> {
 fn by_size(results: &Results) -> Result<String> {
     let curve = results.read("curve")?;
     let mut said = String::from(
-        "| Machine's memory | Pages undone | Rewind, median / slowest of 20 | New machine until its first command, median |\n|---|---|---|---|\n",
+        "| Machine's memory | Pages undone | Rewind, median / slowest of 20 | Rewind and a first command, median | New machine and a first command, median |\n|---|---|---|---|---|\n",
     );
     for row in rows(&curve, "/by_memory_size")? {
         writeln!(
             said,
-            "| {} GiB | {} | {} ms | {} ms |",
+            "| {} GiB | {} | {} ms | {} ms | {} ms |",
             number(row, "/gib")?,
             thousands(number(row, "/pages_undone_median")?),
             median_and_slowest(row, "/call_ms")?,
+            short(number(row, "/until_first_exec_ms/median")?),
             short(number(
                 row,
                 "/start_from_a_point_until_first_exec_ms/median"
@@ -302,6 +303,18 @@ fn checks(results: &Results) -> Result<String> {
         said,
         "| The same comparison with one page, one register or one queue left as it was on purpose | found {}, {} and {} | `planted.txt` |",
         page?, register?, queue?,
+    )?;
+    let wrong = results.logged(
+        "translations.txt",
+        "virtax-try: wrong reads in 1000 rewinds each, by what was left undone: ",
+        "",
+    )?;
+    let wrong: Value = serde_json::from_str(&wrong).context("the wrong reads are no JSON")?;
+    writeln!(
+        said,
+        "| Reads through page tables of the time given up, in 1,000 rewinds | {}, and {} without the fix described below | `translations.txt` |",
+        number(&wrong, "/Nothing")?,
+        number(&wrong, "/Translations")?,
     )?;
     let refusals = results.read("refusals")?;
     writeln!(

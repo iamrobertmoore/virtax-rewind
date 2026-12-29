@@ -64,11 +64,14 @@ async fn by(bed: &Bed, pages: u64, rounds: usize) -> Result<serde_json::Value> {
     let machine = bed.client.machine(&bed.machine);
     let writes = format!("dd if=/dev/zero of=/run/written bs=4k count={pages} 2>/dev/null");
     let (mut calls, mut held, mut undone) = (Times::new(), Times::new(), Vec::new());
+    let mut first = Times::new();
     for _ in 0..rounds {
         ran(&machine, &writes).await?;
         let begun = Instant::now();
         let rewound = machine.rewind().await?;
         calls.took(begun.elapsed());
+        ran(&machine, "true").await?;
+        first.took(begun.elapsed());
         held.took(rewound.held_still);
         undone.push(rewound.pages);
     }
@@ -78,5 +81,6 @@ async fn by(bed: &Bed, pages: u64, rounds: usize) -> Result<serde_json::Value> {
         "pages_undone_median": undone.get(undone.len() / 2),
         "held_still_ms": held.said(),
         "call_ms": calls.said(),
+        "until_first_exec_ms": first.said(),
     }))
 }

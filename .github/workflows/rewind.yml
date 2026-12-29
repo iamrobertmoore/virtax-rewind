@@ -1,7 +1,7 @@
 # The checks of the rewind: the crates it changes are formatted, linted and
-# tested on every push. It keeps the rules at the top of release.yml. What
-# needs the host module loaded, or a machine booted, runs on a server of its
-# own and not here: worker/kernel/try/in-vm and worker/vmm/tests/rewind.rs.
+# tested on every push. It keeps the rules at the top of release.yml. The host
+# module is tried in a virtual machine of the runner, and then loaded in the
+# runner itself, whose kernel is 7.0 too, to put a machine back whole.
 name: Rewind
 
 on:
@@ -45,3 +45,35 @@ jobs:
         run: >-
           cargo test $CRATES --lib --bins -- --skip
           a_machine_whose_last_came_before_this_worker_started_again_is_never_started_from_its_disks
+
+  module:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up the toolchain
+        run: |
+          ./setup --release
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86
+      - name: Undo layers of memory, in a virtual machine
+        run: rewind/try-module
+
+  state:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up the toolchain
+        run: |
+          ./setup --release
+          sudo apt-get install -y -qq --no-install-recommends "linux-headers-$(uname -r)"
+      - name: Put a machine back, and compare all of it
+        run: rewind/try-state 100
