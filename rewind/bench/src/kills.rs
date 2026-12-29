@@ -187,14 +187,22 @@ impl Pair {
     }
 }
 
-pub async fn kills(rounds: usize) -> Result<serde_json::Value> {
+/// Each point leaves what was written before it in the machine's disks for
+/// good: a new machine takes its place before the pool is full of them.
+const ROUNDS_OF_A_MACHINE: usize = 30;
+
+async fn made() -> Result<(Bed, MachineHandle)> {
     let up = "until [ -s /run/count ]; do sleep 0.01; done";
     let bed = Bed::with(bed::IMAGE, bed::COUNTS, up, bed::Root::OnDisk, bed::size()?).await?;
     let machine = bed.client.machine(&bed.machine);
     let data = bed.client.disks().from_image(bed::IMAGE).wait().await?;
     machine.plug(Block::new("data", &data.id)).await?;
     bed::until(&machine, "grep -qx data /sys/block/vd*/serial").await?;
+    Ok((bed, machine))
+}
 
+pub async fn kills(rounds: usize) -> Result<serde_json::Value> {
+    let (mut bed, mut machine) = made().await?;
     // How long each takes that is left alone: what the moments are drawn from.
     let mut points = Pair::taken(&machine, 1).await?;
     let mut alone = [Times::new(), Times::new()];
@@ -214,6 +222,12 @@ pub async fn kills(rounds: usize) -> Result<serde_json::Value> {
     let mut came: BTreeMap<String, BTreeMap<&str, usize>> = BTreeMap::new();
     let (mut whole, mut failed) = (0, Vec::new());
     for round in 0..rounds {
+        if round > 0 && round % ROUNDS_OF_A_MACHINE == 0 {
+            points.gone(&bed).await?;
+            bed.remove().await?;
+            (bed, machine) = made().await?;
+            points = Pair::taken(&machine, 1).await?;
+        }
         let killed = Killed::ALL[round % Killed::ALL.len()];
         let to_earlier = round / Killed::ALL.len() % 2 == 1;
         let kind = match to_earlier {
