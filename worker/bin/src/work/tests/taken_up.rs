@@ -324,6 +324,7 @@ fn region(name: &str, under: &[&str], own: &str) -> HeldRegion {
             .collect(),
         own: MemoryLayerName::from(own),
         unsure: false,
+        goes: None,
     }
 }
 

@@ -48,6 +48,15 @@ pub fn plain(size: u64) -> anyhow::Result<File> {
 
 const PAGE: u64 = 4096;
 
+/// Where the memory of a region is put: on the layers `over`, from the lowest
+/// up, with an empty own layer named `new` in place of `own`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Onto {
+    pub own: MemoryLayerName,
+    pub over: Vec<MemoryLayerName>,
+    pub new: MemoryLayerName,
+}
+
 /// Why what a machine wrote was not undone.
 #[derive(Debug, thiserror::Error)]
 pub enum NotUndone {
@@ -106,6 +115,29 @@ impl Giver {
             })?;
             all.dropped += undone.dropped;
             all.copied += undone.copied;
+        }
+        Ok(all)
+    }
+
+    /// Puts the memory on the layers `onto` names, one for each region: how
+    /// many pages were given up, which are those that differ.
+    pub fn rebase(&self, onto: &[Onto]) -> Result<Reverted, NotUndone> {
+        self.rewinds().map_err(NotUndone::Unchanged)?;
+        let Self::Release(memory) = self else {
+            return Ok(Reverted::default());
+        };
+        let mut all = Reverted::default();
+        for (at, region) in onto.iter().enumerate() {
+            let refused = |why: anyhow::Error| match at {
+                0 => NotUndone::Unchanged(why),
+                _ => NotUndone::InPart(why),
+            };
+            all.dropped += memory
+                .rebase(&region.own, &region.over, &region.new)
+                .context("the host module cannot put the machine's memory on other layers")
+                .map_err(&refused)?
+                .context("its memory cannot be put on those layers")
+                .map_err(&refused)?;
         }
         Ok(all)
     }

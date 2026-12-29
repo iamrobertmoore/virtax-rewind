@@ -58,6 +58,9 @@ message WrittenAnswer {
     // What it wrote since it was last frozen, or since that was undone last,
     // and what differs from what it is to read as.
     uint64 bytes = 4;
+    // The volume it is to read as, as asked; empty from a storage server of a
+    // build before, which answers for its own frozen layers.
+    string onto = 5;
   }
   // One for each volume asked about, in the order asked.
   repeated Volume volumes = 1;

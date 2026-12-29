@@ -29,7 +29,7 @@ use bus::{Bus, lock};
 use hotplug::{Ejected, Hotplug};
 use interrupts::Routes;
 pub use memory::Backing;
-use memory::NotUndone;
+use memory::{NotUndone, Onto};
 use processors::{Presence, Removed};
 use vcpu::{Buses, Gate, Processors, Wanted};
 use virtio::mem::{BLOCK, Mem, Plugged};
@@ -2060,6 +2060,20 @@ impl Vm {
         own: &[MemoryLayerName],
         revert: Revert,
     ) -> Result<Rewound, NotRewound> {
+        self.goes_to(state, || self.giver.rewind(own, revert))
+    }
+
+    /// As [`Self::rewind`], to a state whose memory is on other layers than
+    /// this machine's is, as another machine's may be: `onto` says which.
+    pub fn rewind_onto(&self, state: &saved::State, onto: &[Onto]) -> Result<Rewound, NotRewound> {
+        self.goes_to(state, || self.giver.rebase(onto))
+    }
+
+    fn goes_to(
+        &self,
+        state: &saved::State,
+        memory: impl FnOnce() -> Result<Reverted, NotUndone>,
+    ) -> Result<Rewound, NotRewound> {
         self.rewinds(state).map_err(NotRewound::Refused)?;
         let mut steps: Taken = Vec::new();
         lock(&self.root)
@@ -2070,7 +2084,7 @@ impl Vm {
         #[cfg(feature = "testing")]
         let kept = testing::keep_a_page(&self.maker.guest);
         let started = std::time::Instant::now();
-        let put_back = match self.giver.rewind(own, revert) {
+        let put_back = match memory() {
             Ok(pages) => {
                 #[cfg(feature = "testing")]
                 testing::put_the_page_back(&self.maker.guest, kept);

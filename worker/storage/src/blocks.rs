@@ -791,6 +791,7 @@ impl crate::storage_server::Storage for Blocks {
                     let since =
                         engine.since(&VolumeName::from(volume.clone()), onto(&volume).as_ref())?;
                     Ok(crate::written_answer::Volume {
+                        onto: onto(&volume).map(String::from).unwrap_or_default(),
                         volume,
                         live: since.live.into(),
                         top: since.top.map(String::from).unwrap_or_default(),

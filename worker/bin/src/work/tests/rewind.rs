@@ -52,6 +52,7 @@ impl virtax_storage::storage_server::Storage for Disks {
                         false => "top".into(),
                     },
                     bytes: self.written.load(Ordering::SeqCst),
+                    onto: String::new(),
                 })
                 .collect(),
         }))
@@ -68,6 +69,7 @@ impl virtax_storage::storage_server::Storage for Disks {
             [virtax_storage::undo_request::Volume {
                 volume: "m.root".into(),
                 live: format!("live{frozen}"),
+                onto: String::new(),
             }]
         );
         self.undone.fetch_add(1, Ordering::SeqCst);

@@ -221,6 +221,8 @@ message OwedDisk {
   string volume = 1;
   // The layer those writes are in.
   string live = 2;
+  // The frozen volume it is to read as; empty for its own frozen layers.
+  string onto = 3;
 }
 
 // The machine was put back and these disks are not yet: it is held until
@@ -248,15 +250,29 @@ message RewindRequest {
   Undo undo = 2;
   // The own layer of each region of the machine's memory, which the state's
   // freeze put on top: the host module undoes what is in these and no other.
+  // Empty when the memory is put on other layers.
   repeated string own = 3;
   // The disks the asker undoes once the machine is put back, before it is
   // resumed.
   repeated OwedDisk disks = 4;
+  // The layers a region of the machine's memory is put on.
+  message Onto {
+    // Its own layer now.
+    string own = 1;
+    // The layers of the state, from the lowest up.
+    repeated string over = 2;
+    // The empty layer that is its own from then on.
+    string new = 3;
+  }
+  // For a state whose layers are not the ones the machine's memory is on: one
+  // for each region, in the order of their addresses.
+  repeated Onto onto = 5;
 }
 
 message Rewound {
   Busy busy = 1;
-  // The pages the machine wrote since, by how they were undone.
+  // The pages the machine wrote since, by how they were undone; for a machine
+  // put on other layers, the pages that differ, all dropped.
   uint64 dropped = 2;
   uint64 copied = 3;
 }

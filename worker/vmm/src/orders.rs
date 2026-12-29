@@ -21,6 +21,7 @@ use crate::fitting::{Fittings, Largest, Mismatch, Saved, Tap, TapName};
 use crate::proto::{self, vmm_server};
 use crate::storage::Storage;
 use crate::vm::bus::lock;
+use crate::vm::memory::Onto;
 use crate::vm::{
     Backing, Beginning, Ending, NotRestored, NotRewound, Prepared, Room, Setup, Shape, Unresizable,
     Vm,
@@ -1611,7 +1612,23 @@ impl vmm_server::Vmm for Orders {
                 .map(|own| MemoryLayerName::try_from(own.clone()))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|error| not_rewound(format!("no memory layer has the name: {error}")))?;
-            if own.is_empty() {
+            let onto = request
+                .onto
+                .iter()
+                .map(|region| {
+                    Ok(Onto {
+                        own: region.own.clone().try_into()?,
+                        over: region
+                            .over
+                            .iter()
+                            .map(|layer| layer.clone().try_into())
+                            .collect::<Result<_, _>>()?,
+                        new: region.new.clone().try_into()?,
+                    })
+                })
+                .collect::<Result<Vec<_>, <MemoryLayerName as TryFrom<String>>::Error>>()
+                .map_err(|error| not_rewound(format!("no memory layer has the name: {error}")))?;
+            if own.is_empty() == onto.is_empty() {
                 return Err(not_rewound(
                     "the layers its memory writes to are not named".to_owned(),
                 ));
@@ -1620,7 +1637,11 @@ impl vmm_server::Vmm for Orders {
             let Some(vm) = &held.vm else {
                 return Err(wrong_phase(held.phase));
             };
-            let rewound = vm.rewind(&state, &own, revert).map_err(|not| match not {
+            let rewound = match onto.is_empty() {
+                true => vm.rewind(&state, &own, revert),
+                false => vm.rewind_onto(&state, &onto),
+            }
+            .map_err(|not| match not {
                 NotRewound::Refused(why) => not_rewound(format!("{why:#}")),
                 NotRewound::Torn(why) => torn(format!("{why:#}")),
             })?;

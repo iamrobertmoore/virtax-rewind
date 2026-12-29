@@ -27,6 +27,7 @@ use virtax_storage::{AttachAnswer, AttachRequest, DetachAnswer, DetachRequest};
 use virtax_vmm::fitting::{self, Fittings, Largest, Tap, TapName};
 use virtax_vmm::proto::saved;
 use virtax_vmm::storage::Storage;
+use virtax_vmm::vm::memory::Onto;
 use virtax_vmm::vm::testing::{Undone, leave, planted};
 use virtax_vmm::vm::{Backing, Beginning, Ending, NotRewound, Setup, Vm};
 use vm_memory::{GuestAddress, GuestMemoryBackend, GuestMemoryRegion};
@@ -274,8 +275,11 @@ impl Bed {
     }
 
     async fn of(cpus: usize) -> Self {
+        Self::at(cpus, wanted("VIRTAX_TRY_TAP"), "10.99.0.2").await
+    }
+
+    async fn at(cpus: usize, tap: String, address: &str) -> Self {
         let size = (number("VIRTAX_TRY_MEMORY_MIB", SIZE_MIB) as u64) << 20;
-        let tap = wanted("VIRTAX_TRY_TAP");
         let directory = tempfile::tempdir().expect("a directory");
         let volume = "virtax-try-rewind";
         let disk = directory.path().join("root.img");
@@ -328,7 +332,7 @@ impl Bed {
                 },
                 nets: vec![Net {
                     name: NetName::from("eth0"),
-                    address: MachineAddress::from("10.99.0.2"),
+                    address: MachineAddress::from(address),
                 }],
             },
             fittings: Fittings {
@@ -1175,4 +1179,225 @@ async fn what_starting_another_machine_from_the_point_takes() {
     said("both", whole);
     drop(fresh);
     bed.control.remove(&region.name).unwrap().unwrap();
+}
+
+/// One of the machines that walk a tree of points.
+struct Walker {
+    bed: Bed,
+    vm: Vm,
+    console: Console,
+    region: Region,
+    /// The layers its memory stands on, and the one it writes to.
+    under: Vec<MemoryLayerName>,
+    own: MemoryLayerName,
+}
+
+/// A point of the tree, with the layers it stands on and what its machine
+/// sees there.
+struct Node {
+    point: Point,
+    under: Vec<MemoryLayerName>,
+    mark: String,
+    kept: String,
+    of: usize,
+}
+
+/// Two machines, one started from a point of the other, go to random points of
+/// the tree that both of them grow, their own and each other's, each looked
+/// over whole; now and then something is left undone on purpose, which must be
+/// found.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "boots two machines: needs root, KVM, the host module, VIRTAX_TRY_KERNEL, VIRTAX_TRY_ROOT, VIRTAX_TRY_TAP (10.99.0.1/24) and VIRTAX_TRY_TAP_OTHER"]
+async fn two_machines_go_to_any_point_of_their_tree() {
+    virtax_program::logs();
+    let rounds = number("VIRTAX_TRY_ROUNDS", 100);
+    let most = number("VIRTAX_TRY_POINTS", 10);
+    let mut random = number("VIRTAX_TRY_SEED", 7) as u64;
+    let mut draw = |below: usize| {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        usize::try_from(random >> 8).expect("it fits") % below
+    };
+    let cpus = number("VIRTAX_TRY_CPUS", 2);
+    let bed = Bed::of(cpus).await;
+    let (vm, console, region) = bed.booted().await;
+    let _ = vm.pause();
+    let root = tokio::task::block_in_place(|| point(&bed, &vm, &region));
+    let base = root.layer.clone();
+    let other = Bed::at(cpus, wanted("VIRTAX_TRY_TAP_OTHER"), "10.99.0.3").await;
+    let (second, memory) = other.region(std::slice::from_ref(&base), "other");
+    let (told, out) = Console::open();
+    let started = tokio::task::block_in_place(|| {
+        other.start(memory, out, Beginning::Carry(&root.state), false)
+    });
+    vm.resume().expect("the machine runs on");
+    let mut walkers = [
+        Walker {
+            bed,
+            vm,
+            console,
+            under: vec![base.clone()],
+            own: root.own[0].clone(),
+            region,
+        },
+        Walker {
+            bed: other,
+            vm: started,
+            console: told,
+            under: vec![base.clone()],
+            own: second.chain.own.clone(),
+            region: second,
+        },
+    ];
+    let kept = walkers[0]
+        .console
+        .answer(&walkers[0].vm, "kept", "sha256sum </tmp/kept")
+        .await;
+    let mut nodes = vec![Node {
+        point: root,
+        under: vec![base],
+        mark: "then".into(),
+        kept,
+        of: 0,
+    }];
+    let (mut whole, mut of_another, mut found, mut planted_in) = (0, 0, 0, 0);
+    let (mut held_us, mut pages) = (Vec::new(), Vec::new());
+    for round in 0..rounds {
+        let which = draw(2);
+        let megabytes = [0, 1, 4, 16][draw(4)];
+        let walker = &mut walkers[which];
+        let mark = format!("round-{round}");
+        let said = walker
+            .console
+            .answer(
+                &walker.vm,
+                &format!("dirty{round}"),
+                &format!("echo {mark} >/tmp/mark; dd if=/dev/urandom of=/tmp/kept bs=1M seek={} count={megabytes} conv=notrunc 2>/dev/null; dd if=/dev/vda of=/dev/null bs=64k count=4 iflag=direct 2>/dev/null; cat /tmp/mark", draw(8)),
+            )
+            .await;
+        assert_eq!(said, mark);
+        if nodes.len() < most && draw(3) == 0 {
+            let kept = walker
+                .console
+                .answer(&walker.vm, &format!("kept{round}"), "sha256sum </tmp/kept")
+                .await;
+            let _ = walker.vm.pause();
+            walker.region.chain.own = walker.own.clone();
+            let point =
+                tokio::task::block_in_place(|| point(&walker.bed, &walker.vm, &walker.region));
+            walker.vm.resume().expect("the machine runs on");
+            walker.under.push(point.layer.clone());
+            walker.own = point.own[0].clone();
+            nodes.push(Node {
+                point,
+                under: walker.under.clone(),
+                mark,
+                kept,
+                of: which,
+            });
+            continue;
+        }
+        let to = draw(nodes.len());
+        let node = &nodes[to];
+        let new = |walker: &Walker, last: &str| Onto {
+            own: walker.own.clone(),
+            over: node.under.clone(),
+            new: layer(&format!("{}.{round}{last}", walker.region.name)),
+        };
+        let _ = walker.vm.pause();
+        if round % 2 == 1 {
+            walker.vm.quiet().expect("its disks have nothing under way");
+        }
+        let looked = |walker: &Walker, since: Instant| {
+            let other = tokio::task::block_in_place(|| pages_other(&walker.vm, &node.point));
+            let state = walker.vm.save().expect("the state is taken");
+            (other, fields_other(&node.point.state, &state, since))
+        };
+        // Left undone first: a page, a register, a queue, or the last layer
+        // of the point.
+        if draw(4) == 0 {
+            let onto = new(walker, "p");
+            let undone = [Undone::Page, Undone::Register, Undone::Queue][draw(3)];
+            let differ = tokio::task::block_in_place(|| pages_other(&walker.vm, &node.point));
+            let page = differ[draw(differ.len())];
+            leave(undone, page);
+            let since = Instant::now();
+            walker
+                .vm
+                .rewind_onto(&node.point.state, std::slice::from_ref(&onto))
+                .expect("the machine is put there");
+            // One that is what it was at the point already cannot be left so.
+            let was = planted();
+            leave(Undone::Nothing, 0);
+            walker.own = onto.new;
+            let (other, fields) = looked(walker, since);
+            planted_in += usize::from(was);
+            let caught = match undone {
+                Undone::Page => other == [page] && fields.is_empty(),
+                _ => other.is_empty() && !fields.is_empty(),
+            };
+            found += usize::from(caught && was);
+            println!(
+                "virtax-try: round {round}: {undone:?} left undone on purpose, {was}, found {caught}: pages {other:x?}, state {fields:?}"
+            );
+        }
+        let onto = new(walker, "");
+        let since = Instant::now();
+        let rewound = walker
+            .vm
+            .rewind_onto(&node.point.state, std::slice::from_ref(&onto))
+            .expect("the machine is put there");
+        held_us.push(since.elapsed().as_micros());
+        pages.push(u128::from(rewound.pages.dropped));
+        walker.own = onto.new;
+        walker.under.clone_from(&node.under);
+        let (other, fields) = looked(walker, since);
+        walker.vm.resume().expect("the machine runs on");
+        let mark = walker
+            .console
+            .answer(&walker.vm, &format!("mark{round}"), "cat /tmp/mark")
+            .await;
+        let sum = walker
+            .console
+            .answer(&walker.vm, &format!("sum{round}"), "sha256sum </tmp/kept")
+            .await;
+        let net = which == 1 || tokio::task::block_in_place(ping);
+        let clean =
+            other.is_empty() && fields.is_empty() && mark == node.mark && sum == node.kept && net;
+        whole += usize::from(clean);
+        of_another += usize::from(node.of != which);
+        println!(
+            "virtax-try: round {round}: machine {which} to point {to} of machine {}, {} layers, {} pages given up, all compared: {} differ; state: {} differ{}",
+            node.of,
+            node.under.len(),
+            rewound.pages.dropped,
+            other.len(),
+            fields.len(),
+            match clean {
+                true => String::new(),
+                false => format!(
+                    " FAILED: {:x?} {fields:?} mark {mark:?} net {net}",
+                    &other[..other.len().min(8)]
+                ),
+            }
+        );
+    }
+    let switches = held_us.len();
+    said("put on a point's layers, state and all", held_us);
+    said("pages given up (not us)", pages);
+    println!(
+        "virtax-try: {whole} of {switches} switches whole, {of_another} of them to the other machine's points, over {} points; left undone on purpose: found {found} of {planted_in}",
+        nodes.len()
+    );
+    assert_eq!((whole, found), (switches, planted_in));
+    for walker in walkers {
+        tokio::task::block_in_place(|| drop(walker.vm));
+        walker
+            .bed
+            .control
+            .remove(&walker.region.name)
+            .unwrap()
+            .unwrap();
+    }
 }
