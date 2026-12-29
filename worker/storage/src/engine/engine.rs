@@ -3822,6 +3822,7 @@ impl Engine {
                     .iter()
                     .chain(&chain.frozen)
                     .map(|layer| layer.name.clone())
+                    .chain(disk.leans_on())
                     .collect::<Vec<_>>()
             })
             .collect();
