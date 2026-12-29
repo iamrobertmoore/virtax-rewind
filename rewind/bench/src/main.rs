@@ -38,6 +38,7 @@ mod kills;
 mod rates;
 mod redis;
 mod refusals;
+mod search;
 mod soak;
 mod summary;
 mod tree;
@@ -141,6 +142,20 @@ enum Bench {
         #[arg(long)]
         out: Option<std::path::PathBuf>,
     },
+    /// A search through the states of a loaded Redis: every step begins from a
+    /// state found earlier, and is kept as a point.
+    Search {
+        #[arg(long, default_value_t = 60)]
+        steps: usize,
+        #[arg(long, value_enum, default_value_t = Reset::Rewind)]
+        reset: Reset,
+        #[arg(long, default_value_t = 200_000)]
+        keys: usize,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
     /// What a machine that was put back can still do.
     After {
         #[arg(long, default_value_t = 10)]
@@ -223,7 +238,9 @@ async fn main() -> Result<()> {
     };
     let bed = match bench {
         Bench::Hunt { ref image, .. } => Bed::make(image, hunt::RUNS, "true").await?,
-        Bench::Crash { .. } => Bed::make(hunt::IMAGE, hunt::RUNS, "true").await?,
+        Bench::Crash { .. } | Bench::Search { .. } => {
+            Bed::make(hunt::IMAGE, hunt::RUNS, "true").await?
+        }
         Bench::Disk { .. } | Bench::Tree { .. } | Bench::Branches { .. } => {
             let up = "until [ -s /run/count ]; do sleep 0.01; done";
             let size = bed::size()?;
@@ -281,6 +298,13 @@ async fn main() -> Result<()> {
             let span = Duration::from_secs(seconds);
             (crash::crash(&bed, reset, span, keys).await, out)
         }
+        Bench::Search {
+            steps,
+            reset,
+            keys,
+            seed,
+            out,
+        } => (search::search(&bed, steps, reset, keys, seed).await, out),
         Bench::Hunt {
             seconds,
             reset,
