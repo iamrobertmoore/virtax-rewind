@@ -162,6 +162,9 @@ enum Bench {
         /// Draws from the commands of today's servers too.
         #[arg(long)]
         wide: bool,
+        /// Says each case as it is played.
+        #[arg(long)]
+        say: bool,
         #[arg(long)]
         out: Option<std::path::PathBuf>,
     },
@@ -238,6 +241,7 @@ async fn main() -> Result<()> {
             keys,
             image,
             wide,
+            say,
             out,
         } => {
             let asked = hunt::Asked {
@@ -247,6 +251,7 @@ async fn main() -> Result<()> {
                 keys,
                 image,
                 wide,
+                say,
             };
             (hunt::hunt(&bed, &asked).await, out)
         }

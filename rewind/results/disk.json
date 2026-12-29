@@ -1,0 +1,66 @@
+{
+  "by_mib_written": [
+    {
+      "call_ms": {
+        "least": 7.881,
+        "median": 8.305,
+        "most": 13.682,
+        "of": 10,
+        "p99": 13.682
+      },
+      "mib": 0
+    },
+    {
+      "call_ms": {
+        "least": 8.563,
+        "median": 9.282,
+        "most": 9.875,
+        "of": 10,
+        "p99": 9.875
+      },
+      "mib": 1
+    },
+    {
+      "call_ms": {
+        "least": 22.155,
+        "median": 23.943,
+        "most": 82.764,
+        "of": 10,
+        "p99": 82.764
+      },
+      "mib": 16
+    },
+    {
+      "call_ms": {
+        "least": 52.155,
+        "median": 147.06,
+        "most": 680.887,
+        "of": 10,
+        "p99": 680.887
+      },
+      "mib": 64
+    },
+    {
+      "call_ms": {
+        "least": 1905.266,
+        "median": 2497.118,
+        "most": 3436.472,
+        "of": 10,
+        "p99": 3436.472
+      },
+      "mib": 256
+    }
+  ],
+  "call_ms": {
+    "least": 10.553,
+    "median": 24.025,
+    "most": 146.596,
+    "of": 200,
+    "p99": 125.394
+  },
+  "clean": 200,
+  "failed": [],
+  "forks_checked": 20,
+  "kib_written_median": 12692,
+  "rounds": 200
+}

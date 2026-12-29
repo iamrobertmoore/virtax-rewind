@@ -788,6 +788,11 @@ async fn a_machine_put_back_in_place_is_what_it_was() {
     let point = tokio::task::block_in_place(|| point(&bed, &vm, &region));
     vm.resume().expect("the machine runs on");
 
+    let compared = point
+        .memory
+        .iter()
+        .map(|(_, then)| then.len() / PAGE)
+        .sum::<usize>();
     let mut took: BTreeMap<String, Vec<u128>> = BTreeMap::new();
     let mut pages = Vec::new();
     let mut failed = 0;
@@ -856,6 +861,12 @@ async fn a_machine_put_back_in_place_is_what_it_was() {
         let net = tokio::task::block_in_place(ping);
         let disk = read.starts_with(&on_the_host(&bed.disk, skip));
         let inside = mark == "then" && sum == kept;
+        println!(
+            "virtax-try: round {round}: {} pages undone; of all {compared} pages {} other than at the point, of the state's fields {}",
+            pages.last().unwrap_or(&0),
+            other.len(),
+            fields.len(),
+        );
         if !other.is_empty() || !fields.is_empty() || !inside || !disk || !net {
             failed += 1;
             println!(
@@ -934,8 +945,13 @@ async fn what_a_rewind_leaves_undone_is_always_found() {
                 }
                 Undone::Nothing | Undone::Translations => false,
             };
-            if !caught {
-                println!("virtax-try: {undone:?} NOT FOUND: pages {pages:x?}, fields {fields:?}");
+            match caught {
+                true => println!(
+                    "virtax-try: {undone:?} left undone on purpose, and found: pages {pages:x?}, fields {fields:?}"
+                ),
+                false => println!(
+                    "virtax-try: {undone:?} NOT FOUND: pages {pages:x?}, fields {fields:?}"
+                ),
             }
             *found.entry(format!("{undone:?}")).or_insert(0) += usize::from(caught);
             // Put back whole before it runs on.
@@ -1078,8 +1094,9 @@ async fn no_processor_reads_through_page_tables_of_the_time_given_up() {
         "virtax-try: wrong reads in {rounds} rewinds each, by what was left undone: {stale:?}"
     );
     assert_eq!(stale["Nothing"], 0);
-    // An AMD processor was not seen to read any, with its translations left:
-    // there, this shows no more than that none are read with them forgotten.
+    // Of two AMD processors tried, one reads as many as an Intel one with its
+    // translations left, and an EPYC 9V74 read none: so on AMD they are said,
+    // and only on Intel must there be some.
     let intel = std::fs::read_to_string("/proc/cpuinfo")
         .expect("the processors are told")
         .contains("GenuineIntel");

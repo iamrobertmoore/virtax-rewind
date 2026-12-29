@@ -1,0 +1,18 @@
+a_machine_put_back_in_place_is_what_it_was VIRTAX_TRY_ROUNDS=200 VIRTAX_TRY_REVERT=drop
+test a_machine_put_back_in_place_is_what_it_was has been running for over 60 seconds
+virtax-try: = pause: median 622 us, p99 904 us, least 119, most 1163 (200 of them)
+virtax-try: = resume: median 722 us, p99 949 us, least 583, most 1141 (200 of them)
+virtax-try: = whole: median 6489 us, p99 7200 us, least 5504, most 7656 (200 of them)
+virtax-try: balloon: median 65 us, p99 179 us, least 0, most 184 (200 of them)
+virtax-try: chips: median 17 us, p99 33 us, least 13, most 117 (200 of them)
+virtax-try: devices: median 46 us, p99 67 us, least 38, most 74 (200 of them)
+virtax-try: eth0: median 167 us, p99 340 us, least 0, most 436 (200 of them)
+virtax-try: memory: median 4371 us, p99 4846 us, least 3431, most 4861 (200 of them)
+virtax-try: processors: median 497 us, p99 607 us, least 444, most 648 (200 of them)
+virtax-try: quiesce: median 433 us, p99 630 us, least 114, most 686 (200 of them)
+virtax-try: root: median 246 us, p99 451 us, least 0, most 489 (200 of them)
+virtax-try: vsock: median 0 us, p99 1 us, least 0, most 1 (200 of them)
+virtax-try: pages given up (not us): median 6318 us, p99 6570 us, least 5992, most 6574 (200 of them)
+virtax-try: 200 of 200 restores clean
+test a_machine_put_back_in_place_is_what_it_was ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 171.94s

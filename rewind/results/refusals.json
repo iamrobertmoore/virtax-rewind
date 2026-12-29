@@ -6,15 +6,15 @@
     },
     {
       "case": "AnOlderPoint",
-      "why": "its latest point is pnt_d0451b18ec5dea04eb4e, and it goes back to no other"
+      "why": "its latest point is pnt_8619d3cddae060f02507, and it goes back to no other"
     },
     {
-      "case": "ItsBootDiskWritten",
-      "why": "its disk dsk_636ba4c1ab3a018f200b was written since, and no disk is put back: a machine made with VIRTAX_ROOT=memory writes none under /"
+      "case": "TooMuchWritten",
+      "why": "it wrote 1190 MiB to its disks since, and at most 1024 are undone"
     },
     {
-      "case": "AnotherDiskWritten",
-      "why": "its disk dsk_7b27f4b3d8ff827d6b5a was written since, and no disk is put back: a machine made with VIRTAX_ROOT=memory writes none under /"
+      "case": "ADiskSince",
+      "why": "the machine is no longer built as it was then"
     },
     {
       "case": "ANetSince",

@@ -260,13 +260,14 @@ fn checks(results: &Results) -> Result<String> {
     );
     writeln!(
         said,
-        "| {} minutes with network load, captures and forks beside it | {} of {} clean, the module holds what it held before; the call took {} ms at the median, {} ms at p99, {} ms at most | `soak.json` |",
+        "| {} minutes with network load, captures and forks beside it | {} of {} clean, the module holds what it held before; the call took {} ms at the median, {} ms at p99, {} ms at most, and the machine was held still for {} ms at most | `soak.json` |",
         short(number(&soak, "/seconds")? / 60.0),
         thousands(number(&soak, "/clean")?),
         thousands(number(&soak, "/rewinds")?),
         short(number(&soak, "/times/call_ms/median")?),
         short(number(&soak, "/times/call_ms/p99")?),
         short(number(&soak, "/times/call_ms/most")?),
+        short(number(&soak, "/times/held_still_ms/most")?),
     )?;
     let disk = results.read("disk")?;
     writeln!(

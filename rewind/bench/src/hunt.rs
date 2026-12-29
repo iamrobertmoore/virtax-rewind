@@ -94,6 +94,18 @@ pub struct Asked {
     pub keys: usize,
     pub image: String,
     pub wide: bool,
+    /// Whether each case is said as it is played.
+    pub say: bool,
+}
+
+/// The commands on a line, as far as they fit.
+fn line(case: &[Command]) -> String {
+    let all: Vec<_> = case.iter().map(|command| command.join(" ")).collect();
+    let all = all.join("; ");
+    match all.char_indices().nth(90) {
+        Some((at, _)) => format!("{}...", all[..at].escape_debug()),
+        None => all.escape_debug().to_string(),
+    }
 }
 
 pub async fn hunt(bed: &Bed, asked: &Asked) -> Result<serde_json::Value> {
@@ -105,6 +117,7 @@ pub async fn hunt(bed: &Bed, asked: &Asked) -> Result<serde_json::Value> {
         point: &point.id,
         reset: asked.reset,
         times: Times::new(),
+        say: asked.say,
     };
     let from = Instant::now();
     let mut cases = 0u64;
@@ -113,6 +126,9 @@ pub async fn hunt(bed: &Bed, asked: &Asked) -> Result<serde_json::Value> {
         let seed = asked.seed + cases;
         let case = redis::case(seed, COMMANDS, asked.wide);
         cases += 1;
+        if asked.say {
+            eprintln!("case {seed}: {}", line(&case));
+        }
         if hunted.played(&case).await? == Ended::Gone {
             found = Some((seed, case, from.elapsed(), cases));
         }
@@ -161,6 +177,7 @@ struct Hunted<'a> {
     point: &'a PointId,
     reset: Reset,
     times: Times,
+    say: bool,
 }
 
 impl Hunted<'_> {
@@ -198,6 +215,9 @@ impl Hunted<'_> {
             match self.played(&fewer).await? {
                 Ended::Gone => least = fewer,
                 Ended::Answered => at += 1,
+            }
+            if self.say {
+                eprintln!("{} of them left: {}", least.len(), line(&least));
             }
         }
         Ok((least, tries))
