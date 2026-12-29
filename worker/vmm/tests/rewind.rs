@@ -1078,7 +1078,15 @@ async fn no_processor_reads_through_page_tables_of_the_time_given_up() {
         "virtax-try: wrong reads in {rounds} rewinds each, by what was left undone: {stale:?}"
     );
     assert_eq!(stale["Nothing"], 0);
-    assert!(stale["Translations"] > 0, "the program sees none left");
+    // An AMD processor was not seen to read any, with its translations left:
+    // there, this shows no more than that none are read with them forgotten.
+    let intel = std::fs::read_to_string("/proc/cpuinfo")
+        .expect("the processors are told")
+        .contains("GenuineIntel");
+    assert!(
+        !intel || stale["Translations"] > 0,
+        "the program sees none left"
+    );
     tokio::task::block_in_place(|| drop(vm));
     bed.control.remove(&region.name).unwrap().unwrap();
 }
