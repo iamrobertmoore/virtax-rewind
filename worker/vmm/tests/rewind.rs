@@ -536,9 +536,6 @@ fn how() -> Revert {
     }
 }
 
-/// What a clock may have run between two reads of it, the machine held.
-const RAN: u64 = 50_000_000;
-
 /// The special registers, with the type of a segment marked unusable left
 /// out: KVM sets the accessed bit of each segment it is given, and nothing
 /// reads the type of one that cannot be used.
@@ -581,7 +578,11 @@ fn priority(lapic: &[u8]) -> u32 {
 /// The fields of `now` that are not what `then` had, each by its name. The
 /// clocks are held to go on from where they were: by no more than what passes
 /// between their being set and being read.
-fn fields_other(then: &saved::State, now: &saved::State) -> Vec<String> {
+///
+/// `since` is before the machine was put back: a clock that runs by itself may
+/// have run on for as long as that is ago, and a hundredth more.
+fn fields_other(then: &saved::State, now: &saved::State, since: Instant) -> Vec<String> {
+    let ran = u64::try_from(since.elapsed().as_nanos() * 101 / 100).expect("a short while");
     let mut other = Vec::new();
     let mut held = |name: String, same: bool| {
         if !same {
@@ -652,9 +653,10 @@ fn fields_other(then: &saved::State, now: &saved::State) -> Vec<String> {
         for (then, now) in then.msrs.iter().zip(&now.msrs) {
             let same = match then.index {
                 TSC => {
-                    now.data.wrapping_sub(then.data) < RAN / 1_000_000 * u64::from(now_khz(&whole))
+                    now.data.wrapping_sub(then.data)
+                        <= ran / 1_000 * u64::from(now_khz(&whole)) / 1_000
                 }
-                REFERENCE_COUNT => now.data.wrapping_sub(then.data) < RAN / 100,
+                REFERENCE_COUNT => now.data.wrapping_sub(then.data) <= ran / 100,
                 RUN_TIME => true,
                 _ => then == now,
             };
@@ -694,7 +696,7 @@ fn fields_other(then: &saved::State, now: &saved::State) -> Vec<String> {
         let clock = |bytes: &[u8]| u64::from_ne_bytes(bytes[..8].try_into().expect("8 bytes"));
         held(
             "the clock".into(),
-            clock(&now.clock).wrapping_sub(clock(&then.clock)) < RAN,
+            clock(&now.clock).wrapping_sub(clock(&then.clock)) <= ran,
         );
     }
     {
@@ -708,10 +710,10 @@ fn fields_other(then: &saved::State, now: &saved::State) -> Vec<String> {
             then.clock_setting == now.clock_setting,
         );
         // Of 3.58 MHz, 24 bits wide.
-        let ran = now.timer.wrapping_sub(then.timer) & 0xff_ffff;
+        let counted = now.timer.wrapping_sub(then.timer) & 0xff_ffff;
         held(
-            format!("power-management timer, by {ran}"),
-            u64::from(ran) < RAN / 279,
+            format!("power-management timer, by {counted} in {ran} ns"),
+            u64::from(counted) <= ran / 279,
         );
         held("pci address".into(), then.pci_address == now.pci_address);
     }
@@ -812,7 +814,11 @@ async fn a_machine_put_back_in_place_is_what_it_was() {
 
         // Looked over while it is held, before anything of it runs.
         let other = tokio::task::block_in_place(|| pages_other(&vm, &point));
-        let fields = fields_other(&point.state, &vm.save().expect("the state is taken"));
+        let fields = fields_other(
+            &point.state,
+            &vm.save().expect("the state is taken"),
+            started,
+        );
 
         let resuming = Instant::now();
         vm.resume().expect("the machine runs on");
@@ -905,12 +911,17 @@ async fn what_a_rewind_leaves_undone_is_always_found() {
             }
             let page = wrote[(round * 7919 + 1) % wrote.len()];
             leave(undone, page);
+            let started = Instant::now();
             vm.rewind(&point.state, &point.own, how())
                 .expect("the machine is put back");
             assert!(planted(), "{undone:?} was left undone");
             leave(Undone::Nothing, 0);
             let pages = tokio::task::block_in_place(|| pages_other(&vm, &point));
-            let fields = fields_other(&point.state, &vm.save().expect("the state is taken"));
+            let fields = fields_other(
+                &point.state,
+                &vm.save().expect("the state is taken"),
+                started,
+            );
             let caught = match undone {
                 Undone::Page => pages == [page] && fields.is_empty(),
                 Undone::Register => {
@@ -928,13 +939,18 @@ async fn what_a_rewind_leaves_undone_is_always_found() {
             }
             *found.entry(format!("{undone:?}")).or_insert(0) += usize::from(caught);
             // Put back whole before it runs on.
+            let started = Instant::now();
             vm.rewind(&point.state, &point.own, how())
                 .expect("the machine is put back");
             assert_eq!(
                 tokio::task::block_in_place(|| pages_other(&vm, &point)),
                 Vec::<u64>::new()
             );
-            let fields = fields_other(&point.state, &vm.save().expect("the state is taken"));
+            let fields = fields_other(
+                &point.state,
+                &vm.save().expect("the state is taken"),
+                started,
+            );
             assert_eq!(fields, Vec::<String>::new());
             vm.resume().expect("the machine runs on");
         }
@@ -1110,7 +1126,11 @@ async fn what_starting_another_machine_from_the_point_takes() {
         whole.push(started.elapsed().as_micros());
         if round == 0 {
             // What a fresh start from the point has other than the point.
-            fresh = fields_other(&point.state, &vm.save().expect("the state is taken"));
+            fresh = fields_other(
+                &point.state,
+                &vm.save().expect("the state is taken"),
+                started,
+            );
             println!(
                 "virtax-try: a fresh start from the point: {} pages other, fields {fresh:?}",
                 pages_other(&vm, &point).len()
