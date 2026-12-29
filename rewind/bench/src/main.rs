@@ -12,6 +12,8 @@
 //! and a third is captured and forked, and watches what the host holds.
 //! `disk` has a machine write to its disks, puts it back, and reads every
 //! file back from them.
+//! `tree` has three machines go to random points of the tree they grow, their
+//! own and each other's, and looks each over whole.
 //! `after` has a machine that was put back use a connection open at its
 //! point, be forked, hibernate and wake.
 //! `kills` ends the worker, the storage server or the vmm while a rewind goes
@@ -36,6 +38,7 @@ mod redis;
 mod refusals;
 mod soak;
 mod summary;
+mod tree;
 
 use anyhow::{Context as _, Result};
 use clap::Parser;
@@ -113,6 +116,16 @@ enum Bench {
     Disk {
         #[arg(long, default_value_t = 100)]
         rounds: usize,
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
+    /// Three machines go to any point of a tree of them, each looked over.
+    Tree {
+        #[arg(long, default_value_t = 100)]
+        rounds: usize,
+        /// How many points the tree has at most.
+        #[arg(long, default_value_t = 10)]
+        points: usize,
         #[arg(long)]
         out: Option<std::path::PathBuf>,
     },
@@ -199,7 +212,7 @@ async fn main() -> Result<()> {
     let bed = match bench {
         Bench::Hunt { ref image, .. } => Bed::make(image, hunt::RUNS, "true").await?,
         Bench::Crash { .. } => Bed::make(hunt::IMAGE, hunt::RUNS, "true").await?,
-        Bench::Disk { .. } => {
+        Bench::Disk { .. } | Bench::Tree { .. } => {
             let up = "until [ -s /run/count ]; do sleep 0.01; done";
             let size = bed::size()?;
             Bed::with(bed::IMAGE, bed::COUNTS, up, bed::Root::OnDisk, size).await?
@@ -217,6 +230,11 @@ async fn main() -> Result<()> {
         | Bench::Soak { .. }
         | Bench::Summary { .. } => return Ok(()),
         Bench::Disk { rounds, out } => (disk::disk(&bed, rounds).await, out),
+        Bench::Tree {
+            rounds,
+            points,
+            out,
+        } => (tree::tree(&bed, rounds, points).await, out),
         Bench::Clean {
             rounds,
             writes,

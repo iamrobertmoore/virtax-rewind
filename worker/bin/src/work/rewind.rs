@@ -488,10 +488,16 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         // From here on none of them is given up, whoever else had them.
         let layers = || taken.memory.iter().flat_map(|region| &region.layers);
         self.uses(layers().cloned());
-        if taken.on != self.node() || layers().any(|layer| self.parts.memory.held(layer).is_err()) {
-            return Err(refused(format!(
-                "the memory of {point} is not on this worker"
-            )));
+        // Those no machine here is on were given up once the pool had them:
+        // brought again while this one runs.
+        let absent: Vec<MemoryLayerName> = layers()
+            .filter(|layer| self.parts.memory.held(layer).is_err())
+            .cloned()
+            .collect();
+        if !absent.is_empty() {
+            self.bring(Some(id), &absent).await.map_err(|error| {
+                refused(format!("the memory of {point} is not brought here: {error:#}"))
+            })?;
         }
         let sent = lock(&self.sent).get(point).cloned();
         let saved = match sent {
