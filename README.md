@@ -6,7 +6,7 @@
 **6.5 ms** to put a running machine back, against 92 ms to make a new one from the same point (72 ms on virtax as released). With the same command run after each reset, that is **35 resets a second** against 3.1.
 <!-- /headline -->
 
-Rewind adds one verb to [virtax](https://github.com/boxd-sh/virtax): `vx machine rewind`. It takes a running machine back to its latest point, in place. Memory, disks, processors and devices go back to what they were. The virtual machine monitor process, the name, the address and the network stay, and so does the machine's place in the cluster: you call it through the same API, CLI and SDKs, and can capture, fork or hibernate it afterwards.
+Rewind adds one verb to [virtax](https://github.com/boxd-sh/virtax): `vx machine rewind`. It takes a running machine back to its latest point, in place. With `--to` it goes to any other point of the same tree: an earlier one, one on another branch, or one that another machine took after both began from the same point. Memory, disks, processors and devices go back to what they were. The virtual machine monitor process, the name, the address and the network stay, and so does the machine's place in the cluster: you call it through the same API, CLI and SDKs, and can capture, fork or hibernate it afterwards.
 
 A rewind undoes up to 1 GiB written to disks since the point. If something can't be undone, such as a disk plugged in since, the machine runs on as it was and you get the reason.
 
@@ -20,17 +20,29 @@ $ vx machine exec $agent -- redis-cli dbsize
 200002
 ```
 
-I built it for anything that runs the same machine through many short lives: an agent that tries a step and takes it back, a test suite that wants the same database before every test, a fuzzer that needs a clean server thousands of times.
+I built it for anything that runs the same machine through many short lives: an agent that tries a step and takes it back or goes on from a better one it found earlier, a test suite that wants the same database before every test, a fuzzer that needs a clean server thousands of times.
 
 ## How it works
 
 virtax already keeps a machine's memory as a chain of copy-on-write layers in its own kernel module. A point freezes the top layer and puts an empty one over it. So the pages a machine wrote since its latest point are exactly the pages in its top layer, and nothing has to track them.
 
-1. **The worker holds the machine** ([`work/rewind.rs`](worker/bin/src/work/rewind.rs)). It checks that this is the latest point, that nothing was plugged or resized, and that no other operation is under way. It asks the storage server what was written to the disks while the machine still runs, so a machine that wrote too much is refused without being held. Then it pauses the machine with its disks quiet and asks again.
+1. **The worker holds the machine** ([`work/rewind.rs`](worker/bin/src/work/rewind.rs)). It checks that the machine can go to this point, that nothing was plugged or resized, and that no other operation is under way. It asks the storage server what was written to the disks while the machine still runs, so a machine that wrote too much is refused without being held. Then it pauses the machine with its disks quiet and asks again.
 2. **The kernel module undoes the top layer** ([`revert.zig`](worker/kernel/zig/revert.zig)). It walks the pages in that layer and copies each one back from the layer below, leaving it mapped, so the next write to it doesn't fault. Every 256th rewind gives the pages back instead, so a machine that once wrote a lot doesn't keep that memory.
 3. **The monitor puts back the rest** (`Vm::rewind` in [`vm/mod.rs`](worker/vmm/src/vm/mod.rs)): interrupt chips, clocks, devices with their places in their queues, then processors.
 4. **The storage server undoes the disks** ([`engine/undo.rs`](worker/storage/src/engine/undo.rs)). It appends what the frozen layers hold over each sector the machine wrote since, like any other write, so the layer keeps its name and nothing else in the cluster has to know. Until that's done the monitor refuses to let the machine run or stop, and names the disks still to undo. If the storage server or the worker is restarted halfway, the worker that comes after asks the monitor and finishes the job. Unit tests cover that hand-over.
 5. **The machine runs on.** As after a start from a point, the guest is told: its clock is set, its kernel's random numbers are seeded anew, `/etc/resolv.conf` is written again and virtax's hooks run. If the memory or a device can't be put back whole, the machine never runs again as it is: it's stopped, and starts again from its disks. The error has a field, `left`, that says which it was: `running`, `held` or `stopped`.
+
+### Any point of the tree
+
+Going to a point that isn't the latest can't be an undo, because the pages to change are spread over several layers and some of them are in layers this machine never had. So the module gets a second call, `rebase` ([`rebase.zig`](worker/kernel/zig/rebase.zig)). It puts a region of memory on another chain of layers while it stays mapped in the running machine. It finds the layers that the two chains share, takes the pages held by the layers they don't share, and changes only those. Pages that are mapped get their new contents straight away, so the first command afterwards doesn't fault its way through them.
+
+Which layers a machine stands on then changes halfway through a call, and the worker can be killed at any moment of it. So it writes down where the memory is going before it asks the monitor, and a worker started in between reads that and asks the monitor which side of the change it is on.
+
+The disks take a simpler way: the storage server writes back every sector on which the two points differ. That makes a switch between points with very different disks slow, and the table below shows where a new machine is the better choice.
+
+A machine can go to a point when its memory began from the same layer, and it has the same processors, memory size, disks and nets as the point. Anything else is refused, with the reason, and the machine runs on.
+
+### What is new in this
 
 Going back to dirty pages only is a known idea from hypervisors built for fuzzing. What I added is doing it with virtax's own layers, disks included, on a machine that stays in its cluster. After a rewind I've captured, forked, hibernated and woken machines; I haven't tested a move to another worker.
 
@@ -38,9 +50,11 @@ Going back to dirty pages only is a known idea from hypervisors built for fuzzin
 
 Copy pages back over a guest's page tables, and the processor still has the translations it learnt after the point. Every byte of memory and every register now equals the point, and the guest reads the wrong page.
 
-A small program finds it. It runs in the guest and maps the same addresses anew all the time, and checks that what it reads is what its own memory says is mapped. In 1,000 rewinds of a machine with one processor it read a wrong page 258 times without the fix and never with it (`forget_translations` in [`state.rs`](worker/vmm/src/vm/arch/x86_64/state.rs)). That's on Intel. On GitHub's runners an AMD EPYC 7763 read a wrong page 284 times without the fix and never with it, and an EPYC 9V74 never did.
+A small program finds it. It runs in the guest and maps the same addresses anew all the time, and checks that what it reads is what its own memory says is mapped. In 1,000 rewinds of a machine with one processor it read a wrong page 258 times without the fix and never with it (`forget_translations` in [`state.rs`](worker/vmm/src/vm/arch/x86_64/state.rs)). That's on Intel.
 
-In machines of 2 and 4 processors it read none, with the fix or without, so those runs show that nothing goes wrong and not that the fix is needed. The hosts I have are virtual machines themselves, and I think the hypervisor under them forgets the translations each time another processor's turn comes.
+GitHub's runners show the same on other processors, in [`ci.txt`](rewind/results/ci.txt). Without the fix, machines of 1, 2 and 4 processors on an AMD EPYC 7763 and an EPYC 9V74 read a wrong page 81 to 450 times in 1,000 rewinds, and two more Intel Xeons 257 and 292 times. With it, none ever did. One early run on the EPYC 9V74 read none either way.
+
+On my own server, machines of 2 and 4 processors read none, with the fix or without. It is a virtual machine itself, and I think the hypervisor under it forgets the translations each time another processor's turn comes.
 
 ## How I know the machine is the one it was
 
@@ -184,14 +198,15 @@ rewind-bench hunt --seed 1 --reset rewind --out hunt-rewind.json
 
 ## Limits
 
-- The latest point only, and only while the machine runs on the worker that took it. If the machine or its worker process is restarted, take a new point first.
+- Only points of the same tree, on the worker that has their memory, and with at most 62 layers under them. If the machine or its worker process is restarted, take a new point first.
+- Every point keeps what was written to the machine's disks before it, for as long as that machine lives, also after the point is removed. That's how virtax keeps disks. A machine that takes hundreds of points fills the pool, so a long search needs a new machine now and then.
 - At most 1 GiB written to disks since the point. More is refused.
 - If the host loses power halfway through undoing the disks, or the worker and the machine's monitor are both killed then, the disks hold a mix of then and now. Start a new machine from the point.
 - A machine that got a disk, a net, processors or memory since the point is refused.
 - `VIRTAX_ROOT=memory` keeps files under `/` in the machine's memory and off its disk, which makes undoing them faster. It holds at most half of that memory, and the files are gone when the machine stops.
 - x86-64 only. On Arm the call answers that it can't. My server has Intel processors; on AMD I've only run `rewind/try-state`, on GitHub's runners.
 - The name `rewind` is my proposal; the choice is virtax's.
-- It's a patch set on virtax v0.1.25 (`b04059eb6`), tested on Linux 7.0.
+- It's a patch set on virtax v0.1.25 (`b04059eb6`), tested on Linux 7.0. v0.1.26 came out while I was building, and I haven't moved to it.
 
 ## What is mine and what is virtax's
 
@@ -199,7 +214,7 @@ virtax is by Azin Tech Operating Company B.V. and its README is [there](https://
 
 | Part | Where | Licence |
 |---|---|---|
-| Undoing a layer | `worker/kernel` | GPL-2.0-only |
+| Undoing a layer, going to another chain of layers | `worker/kernel` | GPL-2.0-only |
 | Putting a machine back, the root in memory | `worker/vmm`, `guest` | PolyForm Noncommercial, as virtax has it |
 | The order, its checks and refusals, undoing disks | `worker/bin`, `worker/storage`, `control` | the same |
 | `vx machine rewind` and the SDKs in Rust, TypeScript and Python | `cli`, `sdk` | Apache-2.0 |
