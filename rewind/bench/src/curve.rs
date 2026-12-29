@@ -19,7 +19,7 @@ pub async fn curve(rounds: usize) -> Result<serde_json::Value> {
     let mut by_size = Vec::new();
     for gib in GIB {
         let size = Size::new(2, Bytes::gib(gib));
-        let bed = Bed::with(bed::IMAGE, bed::COUNTS, up, Root::InMemory, size).await?;
+        let bed = Bed::with(bed::IMAGE, bed::COUNTS, up, Root::asked()?, size).await?;
         let machine = bed.client.machine(&bed.machine);
         // Memory the point holds: 3 of 8 parts of the machine's.
         ran(

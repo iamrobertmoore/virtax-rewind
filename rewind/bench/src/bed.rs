@@ -29,7 +29,16 @@ pub enum Root {
 }
 
 impl Root {
-    fn said(self) -> &'static str {
+    /// On its disk, as virtax has it, unless `REWIND_BENCH_ROOT` is `memory`.
+    pub fn asked() -> Result<Self> {
+        match std::env::var("REWIND_BENCH_ROOT").as_deref() {
+            Err(_) | Ok("disk") => Ok(Self::OnDisk),
+            Ok("memory") => Ok(Self::InMemory),
+            Ok(other) => bail!("REWIND_BENCH_ROOT is {other}, neither disk nor memory"),
+        }
+    }
+
+    pub fn said(self) -> &'static str {
         match self {
             Self::InMemory => "memory",
             Self::OnDisk => "disk",
@@ -40,7 +49,7 @@ impl Root {
 impl Bed {
     /// A machine of `image` that runs `line`, up once `up` ends well in it.
     pub async fn make(image: &str, line: &str, up: &str) -> Result<Self> {
-        Self::with(image, line, up, Root::InMemory, size()?).await
+        Self::with(image, line, up, Root::asked()?, size()?).await
     }
 
     pub async fn with(image: &str, line: &str, up: &str, root: Root, size: Size) -> Result<Self> {
@@ -75,7 +84,7 @@ impl Bed {
             .create_oci(&disk.id, Size::new(1, Bytes::mib(512)))
             .name(name)
             .net(Net::new("main", &self.network))
-            .env("VIRTAX_ROOT", Root::InMemory.said())
+            .env("VIRTAX_ROOT", Root::asked()?.said())
             .command(["sh", "-c", line])
             .wait()
             .await?;

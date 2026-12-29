@@ -277,7 +277,14 @@ async fn main() -> Result<()> {
 
 /// Writes a result where it was asked for, and shows it.
 fn said(measured: &serde_json::Value, out: Option<std::path::PathBuf>) -> Result<()> {
-    let text = serde_json::to_string_pretty(measured)?;
+    let mut measured = measured.clone();
+    if let Some(measured) = measured.as_object_mut()
+        && !measured.contains_key("root")
+    {
+        let root = bed::Root::asked()?.said();
+        measured.insert("root".to_owned(), root.into());
+    }
+    let text = serde_json::to_string_pretty(&measured)?;
     if let Some(out) = out {
         std::fs::write(&out, format!("{text}\n"))
             .with_context(|| format!("cannot write {}", out.display()))?;

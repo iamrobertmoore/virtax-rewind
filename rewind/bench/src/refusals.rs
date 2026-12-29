@@ -31,7 +31,7 @@ pub async fn refusals() -> Result<serde_json::Value> {
     for case in CASES {
         let root = match case {
             Case::TooMuchWritten => Root::OnDisk,
-            _ => Root::InMemory,
+            _ => Root::asked()?,
         };
         let up = "until [ -s /run/count ]; do sleep 0.01; done";
         let bed = Bed::with(crate::bed::IMAGE, crate::bed::COUNTS, up, root, size).await?;

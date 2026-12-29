@@ -122,6 +122,7 @@ pub async fn disk(bed: &Bed, rounds: usize) -> Result<serde_json::Value> {
     bed.client.point(&point).remove().await?;
     wrote.sort_unstable();
     Ok(serde_json::json!({
+        "root": bed::Root::OnDisk.said(),
         "rounds": rounds,
         "clean": clean,
         "forks_checked": forks,
@@ -157,7 +158,7 @@ async fn forked(bed: &Bed, point: &PointId, then: &str) -> Result<()> {
 /// How long a rewind takes by what was written to the disk.
 async fn by_size(bed: &Bed, machine: &MachineHandle) -> Result<Vec<serde_json::Value>> {
     let mut said = Vec::new();
-    for mib in [0, 1, 16, 64, 256] {
+    for mib in [0, 1, 16, 32, 64, 256, 512, 1000] {
         // Past the guest's cache, so that its memory has little to undo.
         let line = format!(
             "dd if=/dev/urandom of=/data/of-a-size bs=1M count={mib} oflag=direct 2>/dev/null; sync"

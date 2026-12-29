@@ -217,6 +217,7 @@ pub async fn kills(rounds: usize) -> Result<serde_json::Value> {
     bed.client.point(&point).remove().await?;
     bed.remove().await?;
     Ok(serde_json::json!({
+        "root": bed::Root::OnDisk.said(),
         "rounds": rounds,
         "whole": whole,
         "failed": failed,
