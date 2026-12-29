@@ -389,7 +389,7 @@ async fn a_machine_not_put_back_says_what_became_of_it() {
             "Machine.Rewind",
             fake::failure(
                 tonic::Code::FailedPrecondition,
-                "the machine is not put back to its latest point: it wrote 1500 MiB to its disks since, and at most 1024 are undone",
+                "the machine is not put back to the point: it wrote 1500 MiB to its disks since, and at most 1024 are undone",
                 "virtax.machine.CannotRewind",
                 model::CannotRewind {
                     machine: "mch_1".into(),
@@ -404,7 +404,7 @@ async fn a_machine_not_put_back_says_what_became_of_it() {
             serde_json::to_value(&error).unwrap(),
             serde_json::json!({
                 "failure": "conflict",
-                "reason": "the machine is not put back to its latest point",
+                "reason": "the machine is not put back to the point",
                 "machine": "mch_1",
                 "why": "it wrote 1500 MiB to its disks since, and at most 1024 are undone",
                 "left": word,

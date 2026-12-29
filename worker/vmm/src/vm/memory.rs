@@ -6,7 +6,9 @@ use anyhow::Context;
 use kvm_bindings::kvm_userspace_memory_region;
 use kvm_ioctls::VmFd;
 use vhost::VhostUserMemoryRegionInfo;
-use virtax_host_module::{Memory, MemoryLayerName, MemoryName, Revert, RevertFailure, Reverted};
+use virtax_host_module::{
+    Memory, MemoryLayerName, MemoryName, RebaseFailure, Revert, RevertFailure, Reverted,
+};
 use vm_memory::mmap::MmapRegion;
 use vm_memory::{
     FileOffset, GuestAddress, GuestMemoryBackend, GuestMemoryMmap, GuestMemoryRegion,
@@ -47,6 +49,15 @@ pub fn plain(size: u64) -> anyhow::Result<File> {
 }
 
 const PAGE: u64 = 4096;
+
+/// Where the memory of a region is put: on the layers `over`, from the lowest
+/// up, with an empty own layer named `new` in place of `own`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Onto {
+    pub own: MemoryLayerName,
+    pub over: Vec<MemoryLayerName>,
+    pub new: MemoryLayerName,
+}
 
 /// Why what a machine wrote was not undone.
 #[derive(Debug, thiserror::Error)]
@@ -104,6 +115,36 @@ impl Giver {
                 0 => error,
                 _ => NotUndone::InPart(error.into()),
             })?;
+            all.dropped += undone.dropped;
+            all.copied += undone.copied;
+        }
+        Ok(all)
+    }
+
+    /// Puts the memory on the layers `onto` names, one for each region: how
+    /// many pages were given up and how many copied over, which are together
+    /// those that differ.
+    pub fn rebase(&self, onto: &[Onto], revert: Revert) -> Result<Reverted, NotUndone> {
+        self.rewinds().map_err(NotUndone::Unchanged)?;
+        let Self::Release(memory) = self else {
+            return Ok(Reverted::default());
+        };
+        let mut all = Reverted::default();
+        for (at, region) in onto.iter().enumerate() {
+            let refused = |why: anyhow::Error| match at {
+                0 => NotUndone::Unchanged(why),
+                _ => NotUndone::InPart(why),
+            };
+            let undone = memory
+                .rebase(&region.own, &region.over, &region.new, revert)
+                .context("the host module cannot put the machine's memory on other layers")
+                .map_err(&refused)?
+                .map_err(|not| match not {
+                    not @ RebaseFailure::FrozenSince(_) => NotUndone::InPart(not.into()),
+                    not => refused(
+                        anyhow::Error::new(not).context("its memory cannot be put on those layers"),
+                    ),
+                })?;
             all.dropped += undone.dropped;
             all.copied += undone.copied;
         }

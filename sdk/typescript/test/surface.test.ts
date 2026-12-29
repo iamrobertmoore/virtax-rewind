@@ -93,7 +93,7 @@ test("machines: listed, pausing and resuming, restarting, watched, egress by rul
   expect(await client.machine.moving(machine)[Symbol.asyncIterator]().next().then(() => undefined, (error: VirtaxError) => error.failure)).toEqual({ class: "conflict", code: "not-moving", machine: machine.id, message: "the machine is not moving" });
 });
 
-test("machines: put back to their latest point where they run, and to no other", async () => {
+test("machines: put back to their latest point where they run, or to another that began where they did", async () => {
   const machine = await aMachine("rewound");
   const refused = (caught: Promise<unknown>) => caught.then(() => undefined, (error: VirtaxError) => error.failure);
   expect(await refused(client.machine.rewind(machine))).toMatchObject({ class: "conflict", code: "cannot-rewind", machine: machine.id });
@@ -103,14 +103,17 @@ test("machines: put back to their latest point where they run, and to no other",
   expect(await client.machine.rewind(machine)).toEqual({ point: second.id, pages: 512, heldStill: 2.35 });
   expect((await client.machine.rewind(machine, second)).point).toBe(second.id);
   expect((await client.machine.rewind(machine.id, second.id)).point).toBe(second.id);
-  const why = `its latest point is ${second.id}, and it goes back to no other`;
-  expect(await refused(client.machine.rewind(machine, first))).toEqual({
+  expect((await client.machine.rewind(machine, first)).point).toBe(first.id);
+  expect((await client.machine.rewind(machine)).point).toBe(first.id);
+  const elsewhere = await client.machine.capture(await aMachine("begun-elsewhere"));
+  const why = `it cannot go to ${elsewhere.id}: their memory did not begin as the same`;
+  expect(await refused(client.machine.rewind(machine, elsewhere))).toEqual({
     class: "conflict",
     code: "cannot-rewind",
     machine: machine.id,
     why,
     left: "running",
-    message: `the machine is not put back to its latest point: ${why}`,
+    message: `the machine is not put back to the point: ${why}`,
   });
   await client.machine.pause(machine);
   expect(await refused(client.machine.rewind(machine))).toMatchObject({ class: "conflict", code: "wrong-phase", phase: "paused" });

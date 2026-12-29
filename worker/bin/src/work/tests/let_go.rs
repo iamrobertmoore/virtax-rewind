@@ -172,6 +172,7 @@ impl Alone {
             under: made.under,
             own: made.own,
             unsure: false,
+            goes: None,
         }
     }
 
@@ -315,6 +316,7 @@ async fn layers_kept_for_a_machine_placed_here_go_with_its_own_region_when_it_ha
             left: Vec::new(),
             served: Default::default(),
             let_go: Vec::new(),
+            former: Vec::new(),
         },
     );
     alone.worker.shared.sweep_left_over();
@@ -424,6 +426,7 @@ async fn at_a_start_what_was_kept_or_left_over_for_machines_gone_is_given_up() {
             under: made.under,
             own: made.own,
             unsure: false,
+            goes: None,
         },
         durable::Keeping::Synced,
     );
@@ -461,6 +464,7 @@ async fn a_machine_kept_for_that_runs_here_and_stops_leaves_nothing_held() {
             left: Vec::new(),
             served: Default::default(),
             let_go: Vec::new(),
+            former: Vec::new(),
         },
     );
     alone.worker.shared.sweep_left_over();

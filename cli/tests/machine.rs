@@ -22,6 +22,7 @@ use virtax_machine::proto::cannot_rewind::Left;
 
 const CLI: &str = env!("CARGO_BIN_EXE_vx");
 
+const BEGAN_ELSEWHERE: &str = "it cannot go to pnt_9: their memory did not begin as the same";
 const PUT_BACK_IN_PART: &str = "its memory was put back in part; it was stopped, and starts again from its disks as they are: a machine can be started from the point";
 
 fn no_such_machine(machine: &str) -> Status {
@@ -530,8 +531,9 @@ impl m::machine_server::Machine for Fake {
         }))
     }
 
-    /// The latest point of the fake's machines is pnt_2; m-stopped is stopped by
-    /// a rewind to it.
+    /// The latest point of the fake's machines is pnt_2, an earlier one pnt_1,
+    /// and any other began elsewhere; m-stopped is stopped by a rewind to its
+    /// latest.
     async fn rewind(
         &self,
         request: Request<m::RewindRequest>,
@@ -541,21 +543,18 @@ impl m::machine_server::Machine for Fake {
             None | Some("pnt_2") if request.machine == "m-stopped" => {
                 (PUT_BACK_IN_PART, Left::Stopped)
             }
-            None | Some("pnt_2") => {
+            None | Some("pnt_1" | "pnt_2") => {
                 return Ok(Response::new(m::RewindAnswer {
-                    point: "pnt_2".to_owned(),
+                    point: request.point.unwrap_or_else(|| "pnt_2".to_owned()),
                     pages: 512,
                     held_still: 2350,
                 }));
             }
-            Some(_) => (
-                "its latest point is pnt_2, and it goes back to no other",
-                Left::Running,
-            ),
+            Some(_) => (BEGAN_ELSEWHERE, Left::Running),
         };
         Err(virtax_program::failure(
             Code::FailedPrecondition,
-            format!("the machine is not put back to its latest point: {why}"),
+            format!("the machine is not put back to the point: {why}"),
             "virtax.machine.CannotRewind",
             &model::CannotRewind {
                 machine: request.machine,
@@ -1807,19 +1806,25 @@ async fn rewind_says_the_point_the_pages_undone_and_how_long_the_machine_was_hel
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_rewind_to_a_point_that_is_not_the_latest_is_refused_with_why() {
+async fn a_rewind_goes_to_the_point_named_and_one_that_began_elsewhere_is_refused_with_why() {
     let api = serve(84).await;
-    let words = ["machine", "rewind", "m-1", "--to", "pnt_1"];
+    let words = ["--json", "machine", "rewind", "m-1", "--to", "pnt_1"];
+    let output = vx(api, &words, b"").await;
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(json["point"], "pnt_1");
+    let words = ["machine", "rewind", "m-1", "--to", "pnt_9"];
     let output = vx(api, &words, b"").await;
     assert_eq!(output.status.code(), Some(4));
     assert_eq!(text(&output.stdout), "");
     assert_eq!(
         text(&output.stderr),
-        "error: the machine is not put back to its latest point\n  left: running\n  machine: m-1\n  why: its latest point is pnt_2, and it goes back to no other\n"
+        format!(
+            "error: the machine is not put back to the point\n  left: running\n  machine: m-1\n  why: {BEGAN_ELSEWHERE}\n"
+        )
     );
     let output = vx(
         api,
-        &["--json", "machine", "rewind", "m-1", "--to", "pnt_1"],
+        &["--json", "machine", "rewind", "m-1", "--to", "pnt_9"],
         b"",
     )
     .await;
@@ -1828,9 +1833,9 @@ async fn a_rewind_to_a_point_that_is_not_the_latest_is_refused_with_why() {
         json,
         serde_json::json!({
             "failure": "conflict",
-            "reason": "the machine is not put back to its latest point",
+            "reason": "the machine is not put back to the point",
             "machine": "m-1",
-            "why": "its latest point is pnt_2, and it goes back to no other",
+            "why": BEGAN_ELSEWHERE,
             "left": "running",
         })
     );
@@ -1844,7 +1849,7 @@ async fn a_rewind_that_stopped_the_machine_says_so() {
     assert_eq!(
         text(&output.stderr),
         format!(
-            "error: the machine is not put back to its latest point\n  left: stopped\n  machine: m-stopped\n  why: {PUT_BACK_IN_PART}\n"
+            "error: the machine is not put back to the point\n  left: stopped\n  machine: m-stopped\n  why: {PUT_BACK_IN_PART}\n"
         )
     );
     let output = vx(api, &["--json", "machine", "rewind", "m-stopped"], b"").await;

@@ -108,8 +108,8 @@ message CannotSave {
   string why = 1;
 }
 
-// The machine was not put back to its latest point where it runs, or does not
-// run there yet.
+// The machine was not put back to the point where it runs, or does not run
+// there yet.
 message CannotRewind {
   // What became of it.
   enum Left {

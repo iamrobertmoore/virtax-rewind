@@ -160,6 +160,18 @@ pub enum RevertFailure {
     FrozenSince(FrozenSince),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RebaseFailure {
+    #[error(transparent)]
+    NoSuchLayer(NoSuchLayer),
+    #[error(transparent)]
+    LayerIncomplete(LayerIncomplete),
+    #[error(transparent)]
+    LayerExists(LayerExists),
+    #[error(transparent)]
+    FrozenSince(FrozenSince),
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Unencodable {
     #[error(transparent)]

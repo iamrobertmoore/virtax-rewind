@@ -17,8 +17,8 @@ pub use control::{Control, Held, Keeping, Listed, Told};
 pub use failures::{
     CreateFailure, Error, ExportFailure, ForgetFailure, FreezeFailure, FrozenSince, LayerExists,
     LayerInUse, LayerIncomplete, MergeFailure, NoRoom, NoSuchLayer, NoSuchMemory, NoSuchRegion,
-    NotShared, NotTogether, OutgoingFailure, RegionInUse, RemoveFailure, RevertFailure,
-    Unencodable, WriteFailure,
+    NotShared, NotTogether, OutgoingFailure, RebaseFailure, RegionInUse, RemoveFailure,
+    RevertFailure, Unencodable, WriteFailure,
 };
 pub use memory::{Memory, Revert, Reverted, Sealed};
 pub use names::{BadName, MemoryLayerName, MemoryName, RegionName};
@@ -40,11 +40,15 @@ const MODULE: &str = "/sys/module/virtax_host";
 /// freeze by a call of its own ([`Memory::revert`]).
 pub const REVERTS: u32 = 3;
 
-/// The numbers of the module's ABI this build can use: 3, 2, which has no
-/// [`Memory::revert`], and 1, which has
+/// The number of the ABI from which on a memory is put on other layers by a
+/// call of its own ([`Memory::rebase`]).
+pub const REBASES: u32 = 4;
+
+/// The numbers of the module's ABI this build can use: 4, 3, which has no
+/// [`Memory::rebase`], 2, which has no [`Memory::revert`], and 1, which has
 /// no regions listing ([`Control::regions`] says None) and lays past keep
 /// with no bound (no [`NoRoom`]).
-pub const KNOWN_ABIS: &[u32] = &[1, 2, abi::VERSION];
+pub const KNOWN_ABIS: &[u32] = &[1, 2, REVERTS, abi::VERSION];
 
 /// The number of the ABI the loaded host module speaks, from its parameter
 /// `abi`; None when no host module is loaded. A module from before it said

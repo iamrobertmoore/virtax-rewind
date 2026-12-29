@@ -22,9 +22,12 @@ service Machine {
   // Puts a running machine back to its latest point where it runs: the same
   // machine, on the same worker, at the same addresses, with the memory,
   // processors, devices and disks it had then: what it wrote to its disks
-  // since is undone, up to 1 GiB in all. Refused, with nothing changed, when
-  // it wrote more, when a disk, a net, processors or memory were added to it
-  // since, when the point named is not its latest, and when it has none to go
+  // since is undone, up to 1 GiB in all. Or to any other point that began
+  // where it did: an earlier one, or one of another machine that was made
+  // from the same point; the bytes its disks and the point's differ by are
+  // then counted. Refused, with nothing changed, when those are more, when a
+  // disk, a net, processors or memory were added to it since, when the point
+  // named began elsewhere, and, with no point named, when it has none to go
   // back to since it started on its worker, or since that worker did.
   rpc Rewind(RewindRequest) returns (RewindAnswer);
   rpc Move(MoveRequest) returns (virtax.cluster.Placed);
@@ -57,8 +60,8 @@ message GetRequest {
 
 message RewindRequest {
   string machine = 1;
-  // The point to put it back to, which must be its latest: refused when
-  // another was taken since. Its latest, when none is given.
+  // The point to put it to. When none is given, the one it goes on from: the
+  // latest taken of it, or the one it was put to since.
   optional string point = 2;
 }
 

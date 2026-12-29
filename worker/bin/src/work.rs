@@ -437,9 +437,29 @@ pub struct HeldRegion {
     /// ends this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unsure: bool,
+    /// Where the region is being put, for a machine put back to a point on
+    /// other layers: kept before its vmm is asked, so that a worker started
+    /// again knows it by the own layer the host module has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goes: Option<Goes>,
+}
+
+/// The layers a region is put on, and the own layer it gets there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Goes {
+    pub under: Vec<MemoryLayerName>,
+    pub own: MemoryLayerName,
 }
 
 impl HeldRegion {
+    /// The region is where it was being put.
+    fn went(&mut self) {
+        if let Some(goes) = self.goes.take() {
+            self.under = goes.under;
+            self.own = goes.own;
+        }
+    }
+
     fn region(&self) -> Region {
         Region {
             at: self.at,
@@ -505,6 +525,10 @@ pub struct HeldMachine {
     /// neither knows from anything else by then.
     #[serde(default)]
     pub let_go: Vec<(VolumeName, LayerName)>,
+    /// The nets of another machine whose point this one was put back to:
+    /// until init sets them, its devices are named for their addresses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub former: Vec<crate::state::Net>,
 }
 
 /// The volumes of a held machine its storage server served. A held file of a
@@ -634,11 +658,23 @@ impl Held {
                     }
                     continue;
                 };
+                let goes = region.goes.as_ref().map(|goes| *own == goes.own);
+                if goes == Some(true) {
+                    region.went();
+                    changed = true;
+                }
                 if *own == region.own {
                     // Its own layer is the one recorded: no freeze came since
                     // the record, which names the layers it stands on.
                     changed |= std::mem::take(&mut region.unsure);
+                    changed |= region.goes.take().is_some();
                     continue;
+                }
+                if goes == Some(false) {
+                    // Frozen since it was put on other layers, or never was
+                    // and was frozen where it stood: not told apart.
+                    region.goes = None;
+                    region.unsure = true;
                 }
                 let recorded = std::mem::replace(&mut region.own, own.clone());
                 if !region.under.contains(&recorded) {
@@ -1774,6 +1810,16 @@ impl<C, P> Deref for Hand<C, P> {
 }
 
 impl<C: Cluster, P: Processes> Shared<C, P> {
+    /// The nets of the machine whose point `id` was put back to last, when
+    /// that is another one.
+    fn former(&self, id: &MachineId) -> Vec<crate::state::Net> {
+        lock(&self.held)
+            .0
+            .get(id)
+            .map(|held| held.former.clone())
+            .unwrap_or_default()
+    }
+
     /// Forgets the connections of the addresses that left their machine:
     /// the programs' maps are walked with no lock held, and the network's
     /// lock is taken only for each connection forgotten, which is kept if
@@ -6769,7 +6815,10 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
             .0
             .values()
             .flat_map(|held| &held.regions)
-            .flat_map(|region| region.under.iter().cloned())
+            .flat_map(|region| {
+                let goes = region.goes.iter().flat_map(|goes| &goes.under);
+                region.under.iter().chain(goes).cloned()
+            })
             .collect();
         used.extend(lock(&self.using).marks.keys().cloned());
         used.extend(
@@ -7931,6 +7980,7 @@ impl<C: Cluster, P: Processes> Shared<C, P> {
                 under: region_made.under,
                 own: region_made.own,
                 unsure: false,
+                goes: None,
             });
         }
         if !lock(&self.expecting).contains_key(id) {
@@ -10160,7 +10210,8 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         // to follow. A wake or a move keeps its own, and its order.
         let carried = running.begun.load(Ordering::Acquire);
         let from_another = carried
-            && alter::carried_from(&self.shared.parts.cluster.state(), id, wanted).is_some();
+            && (alter::carried_from(&self.shared.parts.cluster.state(), id, wanted).is_some()
+                || !self.shared.former(id).is_empty());
         let telling =
             crate::inside::tell(id.0.clone(), running.socket.clone(), told.clone(), carried);
         let (after, mut told_orders, machine) = (
@@ -11328,6 +11379,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                     under: made.under,
                     own: made.own,
                     unsure: false,
+                    goes: None,
                 });
             self.parts.memory.map(&made.name, &memory, region.at)?;
         }

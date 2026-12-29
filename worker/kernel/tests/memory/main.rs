@@ -21,6 +21,7 @@ mod mapping;
 mod merge;
 mod moving;
 mod reading;
+mod rebase;
 mod release;
 mod removal;
 mod revert;

@@ -1,9 +1,13 @@
-//! A machine put back to its latest point where it runs: the same vmm, tap
-//! and addresses, with the memory, processors and devices it had then. The
-//! host module undoes only the pages the machine wrote since, which are all
-//! in its regions' own layers for as long as those are the ones its point's
-//! freeze put on top; anything that froze it since (another point, a move or
-//! a hibernation cut short) put others there, and it is refused.
+//! A machine put back to a point where it runs: the same vmm, tap and
+//! addresses, with the memory, processors and devices of the point.
+//!
+//! For its latest point the host module undoes only the pages the machine
+//! wrote since, which are all in its regions' own layers for as long as those
+//! are the ones the point's freeze put on top. For any other point that began
+//! where it did, an earlier one or one of another machine, its regions are put
+//! on the point's layers instead, and only the pages of the layers that differ
+//! are given up. Where they go is kept before its vmm is asked, so that a
+//! worker started in between knows which layers they are on.
 //!
 //! Its disks go back with it: what each wrote since the point's freeze is
 //! undone by the storage server, after the memory. Until the memory is
@@ -18,10 +22,15 @@ use std::time::{Duration, Instant};
 
 use virtax_vmm as vmm;
 
-use super::{Cluster, Hand, HeldRegion, Moment, Processes, Steer, alter, lock, moment_told, runs};
+use super::{
+    Cluster, Goes, Hand, HeldRegion, MOST_LAYERS, Moment, Processes, Shared, Steer, alter, durable,
+    fresh, lock, moment_told, runs,
+};
 use crate::names::*;
 use crate::peers::{NotRewound, Rewound, Turn};
-use crate::state::{Disk, Kept, Machine, Phase, Saved, State, Taken};
+use crate::state::{
+    Boot, Change, Disk, Kept, Machine, Net, Phase, Point, Region, Saved, State, Taken,
+};
 
 type Storage = virtax_storage::storage_client::StorageClient<tonic::transport::Channel>;
 
@@ -45,12 +54,16 @@ const STORAGE_UNDOES: Duration = Duration::from_secs(5);
 const STORAGE_UNDONE: Duration = Duration::from_secs(20);
 const DISKS_UNDONE: Duration = Duration::from_secs(60);
 
+/// How long what a point on other layers needs is waited for, while the
+/// machine runs: its state, which this worker mostly has.
+const POINT_COMES: Duration = Duration::from_secs(8);
+
 /// A machine that wrote more than this to its disks since the point is
 /// refused: it is held still while they are undone.
 const DISKS_MOST: u64 = 1 << 30;
 
-/// The point taken last of a machine that still runs in the vmm it was taken
-/// of.
+/// The point a machine's memory stands on: the one taken of it last, or the
+/// one it was put back to since.
 pub(super) struct Latest {
     point: PointId,
     state: Saved,
@@ -63,8 +76,19 @@ pub(super) struct Latest {
     /// layer the disk writes to since, once its storage server said it.
     tops: BTreeMap<BlockName, LayerName>,
     lives: BTreeMap<String, String>,
+    /// The point's volume of each disk, by the machine's, for a point that is
+    /// not the last one the disks were frozen for.
+    onto: BTreeMap<String, String>,
     storage: Option<Storage>,
     rewinds: u32,
+}
+
+/// Where a machine put on other layers goes.
+struct Other {
+    latest: Latest,
+    regions: Vec<Goes>,
+    /// The nets of the machine the point is of, when that is another one.
+    former: Vec<Net>,
 }
 
 impl Latest {
@@ -86,6 +110,7 @@ impl Latest {
             library_checked,
             tops: taken.tops.clone(),
             lives: BTreeMap::new(),
+            onto: BTreeMap::new(),
             storage: None,
             rewinds: 0,
         }
@@ -127,9 +152,19 @@ impl Latest {
             volumes: disks.iter().map(|disk| disk.volume.0.clone()).collect(),
             most,
             within_ms: within.as_millis() as u64,
+            onto: self.onto.clone().into_iter().collect(),
         });
         let why = match tokio::time::timeout(within, asked).await {
-            Ok(Ok(answer)) => return Ok(answer.into_inner().volumes),
+            Ok(Ok(answer)) => {
+                let said = answer.into_inner().volumes;
+                let as_asked = said.iter().all(|said| {
+                    self.onto.get(&said.volume).map_or("", String::as_str) == said.onto
+                });
+                match as_asked {
+                    true => return Ok(said),
+                    false => String::from("it is of a build that knows a disk's last freeze alone"),
+                }
+            }
             Ok(Err(status)) => status.message().to_owned(),
             Err(_) => String::from("it did not answer in time"),
         };
@@ -179,6 +214,7 @@ impl Latest {
                 undo.push(vmm::OwedDisk {
                     volume: volume.to_owned(),
                     live: said.live.clone(),
+                    onto: self.onto.get(volume).cloned().unwrap_or_default(),
                 });
             }
         }
@@ -212,8 +248,107 @@ fn point_to_come(state: &State, id: &MachineId, latest: Option<&PointId>) -> boo
     })
 }
 
+/// Why a machine built as `found`, in `regions`, cannot be put to `point`,
+/// which is not the one it stands on; nothing when it can.
+fn unlike(
+    id: &MachineId,
+    found: &Machine,
+    regions: &[HeldRegion],
+    point: &Point,
+    taken: &Taken,
+) -> Option<&'static str> {
+    let names = |nets: &[Net]| nets.iter().map(|net| net.name.clone()).collect::<Vec<_>>();
+    let blocks = |disks: &[Disk]| {
+        let names = disks.iter().map(|disk| disk.name.clone());
+        names.collect::<std::collections::BTreeSet<_>>()
+    };
+    let (now, then) = (&found.shape, &point.shape);
+    if (now.cpus, now.memory) != (then.cpus, then.memory) {
+        return Some("it had other processors or another size of memory then");
+    }
+    if names(&now.nets) != names(&then.nets) || blocks(&found.disks) != blocks(&taken.disks) {
+        return Some("it had other disks or nets then");
+    }
+    if point.of != *id && matches!(found.boot, Boot::Firmware { .. }) {
+        return Some("a machine started by firmware goes back to points of its own alone");
+    }
+    let same = |(held, region): (&HeldRegion, &Region)| {
+        (held.at, held.size) == (region.at, region.size)
+            && held.under.first().is_some()
+            && held.under.first() == region.layers.first()
+    };
+    if regions.len() != taken.memory.len() || !regions.iter().zip(&taken.memory).all(same) {
+        return Some("their memory did not begin as the same");
+    }
+    if taken
+        .memory
+        .iter()
+        .any(|region| region.layers.len() + 1 >= MOST_LAYERS)
+    {
+        return Some("too many points lie under it");
+    }
+    None
+}
+
 fn refused(why: impl Into<String>) -> NotRewound {
     NotRewound::Refused(why.into())
+}
+
+impl<C: Cluster, P: Processes> Shared<C, P> {
+    /// Keeps where the regions of a machine about to be put on other layers
+    /// go.
+    fn goes(&self, id: &MachineId, regions: &[Goes]) {
+        if let Some(held) = lock(&self.held).0.get_mut(id) {
+            for (region, goes) in held.regions.iter_mut().zip(regions) {
+                region.goes = Some(goes.clone());
+            }
+        }
+        self.keep_held(durable::Keeping::Synced);
+    }
+
+    /// What its vmm is told of where they go.
+    fn puts(&self, id: &MachineId, regions: &[Goes]) -> Vec<vmm::rewind_request::Onto> {
+        let held = lock(&self.held);
+        let own = held.0.get(id).into_iter().flat_map(|held| &held.regions);
+        own.zip(regions)
+            .map(|(region, goes)| vmm::rewind_request::Onto {
+                own: region.own.to_string(),
+                over: goes.under.iter().map(ToString::to_string).collect(),
+                new: goes.own.to_string(),
+            })
+            .collect()
+    }
+
+    /// The regions stay where they are.
+    fn stays(&self, id: &MachineId) {
+        if let Some(held) = lock(&self.held).0.get_mut(id) {
+            for region in &mut held.regions {
+                region.goes = None;
+            }
+        }
+        self.keep_held(durable::Keeping::InHeldStill);
+    }
+
+    /// The regions are where they went. Not synced: until it is, what was
+    /// kept before says the same with what the host module has.
+    fn went(&self, id: &MachineId, former: Vec<Net>) {
+        let regions = {
+            let mut held = lock(&self.held);
+            let Some(held) = held.0.get_mut(id) else {
+                return;
+            };
+            held.former = former;
+            for region in &mut held.regions {
+                region.went();
+            }
+            held.regions.iter().map(HeldRegion::region).collect()
+        };
+        self.keep_held(durable::Keeping::InHeldStill);
+        self.parts.cluster.register(Change::Regions {
+            machine: id.clone(),
+            regions,
+        });
+    }
 }
 
 impl<C: Cluster, P: Processes> Hand<C, P> {
@@ -242,7 +377,20 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .hold(id)
             .map_err(|why| refused(format!("{why:#}")))?;
         self.may_rewind(id, &state, &found, point)?;
-        let rewound = self.rewind_held(id, &found, turn).await;
+        let other = match point {
+            Some(point) if !self.stands_on(id, point) => {
+                let other = self.other(id, &state, &found, point);
+                let other = tokio::time::timeout(POINT_COMES, other).await;
+                Some(other.map_err(|_| refused("what its point needs is not here in time"))??)
+            }
+            _ => None,
+        };
+        let goes = other.is_some();
+        let rewound = self.rewind_held(id, &found, other, turn).await;
+        // One put back in part is stopped, wherever its memory is by then.
+        if goes && matches!(&rewound, Err(not) if !matches!(not, NotRewound::Stopped(_))) {
+            self.stays(id);
+        }
         drop(still);
         let (rewound, times) = rewound?;
         self.tell(id, &found);
@@ -253,7 +401,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             held_still_us = rewound.held_still_us,
             steps_us = times.join(" "),
             total_us = asked.elapsed().as_micros(),
-            "the machine is put back to its latest point where it runs"
+            "the machine is put back to a point where it runs"
         );
         Ok(rewound)
     }
@@ -278,30 +426,127 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         if point_to_come(state, id, latest.map(|latest| &latest.point)) {
             return Err(NotRewound::NotYet);
         }
-        let latest = latest.ok_or_else(|| {
-            refused("no point was taken of it since it started here, or since this worker did")
-        })?;
-        if let Some(point) = point
-            && *point != latest.point
-        {
-            return Err(refused(format!(
-                "its latest point is {}, and it goes back to no other",
-                latest.point
-            )));
-        }
         if let Some(why) = alter::change_under_way(&running.has, running.phase, found) {
             return Err(refused(why));
         }
-        let stands = lock(&self.held)
-            .0
-            .get(id)
-            .is_some_and(|held| latest.stands(&held.regions));
-        if !stands {
+        // A point named need not be the one it stands on.
+        if point.is_some() {
+            return Ok(());
+        }
+        let latest = latest.ok_or_else(|| {
+            refused("no point was taken of it since it started here, or since this worker did")
+        })?;
+        if !self.stands_on(id, &latest.point) {
             return Err(refused(
                 "it was frozen again since its latest point, by a move or a hibernation that did not end",
             ));
         }
         Ok(())
+    }
+
+    /// Whether what the machine wrote since `point` is all in its regions'
+    /// own layers.
+    fn stands_on(&self, id: &MachineId, point: &PointId) -> bool {
+        let latest = self.running.as_ref().and_then(|it| it.latest.as_ref());
+        latest
+            .filter(|latest| latest.point == *point)
+            .is_some_and(|latest| {
+                let held = lock(&self.held);
+                held.0
+                    .get(id)
+                    .is_some_and(|held| latest.stands(&held.regions))
+            })
+    }
+
+    /// All that putting the machine to `point`, on other layers than it stands
+    /// on, takes from outside of it; or why it cannot be, before anything of
+    /// it is touched.
+    async fn other(
+        &mut self,
+        id: &MachineId,
+        state: &State,
+        found: &Machine,
+        point: &PointId,
+    ) -> Result<Other, NotRewound> {
+        let to = state
+            .points
+            .get(point)
+            .filter(|to| to.kept == Kept::ForCallers && !to.failed)
+            .ok_or_else(|| refused(format!("there is no point {point} to put it back to")))?;
+        let taken = to.taken.as_ref().ok_or(NotRewound::NotYet)?;
+        let regions = lock(&self.held)
+            .0
+            .get(id)
+            .map(|held| held.regions.clone())
+            .unwrap_or_default();
+        if regions.is_empty() || regions.iter().any(|region| region.unsure) {
+            return Err(refused("the layers its memory stands on are not known"));
+        }
+        if let Some(why) = unlike(id, found, &regions, to, taken) {
+            return Err(refused(format!("it cannot go to {point}: {why}")));
+        }
+        // From here on none of them is given up, whoever else had them.
+        let layers = || taken.memory.iter().flat_map(|region| &region.layers);
+        self.uses(layers().cloned());
+        // Those no machine here is on were given up once the pool had them:
+        // brought again while this one runs.
+        let absent: Vec<MemoryLayerName> = layers()
+            .filter(|layer| self.parts.memory.held(layer).is_err())
+            .cloned()
+            .collect();
+        if !absent.is_empty() {
+            self.bring(Some(id), &absent).await.map_err(|error| {
+                refused(format!(
+                    "the memory of {point} is not brought here: {error:#}"
+                ))
+            })?;
+        }
+        let sent = lock(&self.sent).get(point).cloned();
+        let saved = match sent {
+            Some(sent) => sent,
+            None => self
+                .fetch_whole(Some(id), point)
+                .await
+                .map_err(|error| refused(format!("the state of {point} is not read: {error:#}")))?,
+        };
+        let goes: Vec<Goes> = taken
+            .memory
+            .iter()
+            .map(|region| Goes {
+                under: region.layers.clone(),
+                own: MemoryLayerName::from(fresh(&id.0)),
+            })
+            .collect();
+        let volume = |disk: &Disk| {
+            let theirs = taken.disks.iter().find(|then| then.name == disk.name)?;
+            Some((disk.volume.0.clone(), theirs.volume.0.clone()))
+        };
+        Ok(Other {
+            latest: Latest {
+                point: point.clone(),
+                state: saved,
+                own: regions
+                    .iter()
+                    .zip(&goes)
+                    .map(|(region, goes)| (region.name.clone(), goes.own.clone()))
+                    .collect(),
+                // Looked at once it runs from there: it may be of any time.
+                library_checked: false,
+                tops: BTreeMap::new(),
+                lives: BTreeMap::new(),
+                onto: found.disks.iter().filter_map(volume).collect(),
+                storage: self
+                    .running
+                    .as_mut()
+                    .and_then(|running| running.latest.as_mut()?.storage.take()),
+                rewinds: 0,
+            },
+            regions: goes,
+            former: match to.of == *id {
+                true => Vec::new(),
+                false => to.shape.nets.clone(),
+            },
+        })
     }
 
     /// Holds the machine, puts it back and lets it run on; on any refusal it
@@ -310,6 +555,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         &mut self,
         id: &MachineId,
         found: &Machine,
+        other: Option<Other>,
         turn: &Turn,
     ) -> Result<(Rewound, Vec<String>), NotRewound> {
         let mut last = Instant::now();
@@ -319,8 +565,16 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             last = Instant::now();
         };
         let blocks = self.parts.paths.blocks.clone();
+        let (mut going, regions, former) = match other {
+            Some(other) => (Some(other.latest), other.regions, other.former),
+            None => (None, Vec::new(), Vec::new()),
+        };
+        let shared = std::sync::Arc::clone(&self.shared);
         let running = self.running.as_mut().ok_or(NotRewound::NotHere)?;
-        let latest = running.latest.as_mut().ok_or(NotRewound::NotHere)?;
+        let latest = match &mut going {
+            Some(going) => going,
+            None => running.latest.as_mut().ok_or(NotRewound::NotHere)?,
+        };
         // While it runs, so that one that is refused is not held for it, and
         // one that wrote much not while that is read.
         let said = latest
@@ -331,6 +585,10 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .disks_since(&found.disks, said)
             .map_err(NotRewound::Refused)?;
         mark("read");
+        if !regions.is_empty() {
+            shared.goes(id, &regions);
+            mark("goes");
+        }
         // As for a capture: a moment of the start is told before it is undone.
         if found.begin.is_some() {
             moment_told(id, &running.after, &running.orders).await;
@@ -373,15 +631,27 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             return Err(NotRewound::Late);
         }
         let undo = latest.undo();
-        let rewound = running
-            .orders
-            .rewind(vmm::RewindRequest {
-                state: latest.state.0.clone(),
+        let state = latest.state.0.clone();
+        let names = |own: &[(RegionName, MemoryLayerName)]| {
+            own.iter().map(|(_, own)| own.to_string()).collect()
+        };
+        let request = match regions.is_empty() {
+            true => vmm::RewindRequest {
+                state,
                 undo: undo.into(),
-                own: latest.own.iter().map(|(_, own)| own.to_string()).collect(),
+                own: names(&latest.own),
                 disks,
-            })
-            .await;
+                onto: Vec::new(),
+            },
+            false => vmm::RewindRequest {
+                state,
+                undo: undo.into(),
+                own: Vec::new(),
+                disks,
+                onto: shared.puts(id, &regions),
+            },
+        };
+        let rewound = running.orders.rewind(request).await;
         mark("rewind");
         let rewound = match rewound {
             Ok(rewound) => rewound.into_inner(),
@@ -389,6 +659,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         };
         latest.rewinds = latest.rewinds.wrapping_add(1);
         let point = latest.point.clone();
+        if let Some(going) = going {
+            running.latest = Some(going);
+            shared.went(id, former);
+            mark("kept");
+        }
         self.forget_since();
         if let Err(NotRewound::Held(why)) = self.runs_on(id).await {
             return Err(NotRewound::Held(format!(
@@ -551,6 +826,7 @@ async fn undone(storage: &mut Storage, disks: Vec<vmm::OwedDisk>) -> Result<u64,
         .map(|disk| virtax_storage::undo_request::Volume {
             volume: disk.volume,
             live: disk.live,
+            onto: disk.onto,
         })
         .collect();
     let (mut bytes, mut idle) = (0, 0);

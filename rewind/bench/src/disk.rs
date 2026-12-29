@@ -12,7 +12,7 @@ use crate::bed::{self, Bed, ran};
 use crate::count::Times;
 
 /// Files on both disks for the rounds to change.
-const FILLS: &str = "for d in /root /data; do mkdir -p $d/tree; for i in $(seq 60); do \
+pub const FILLS: &str = "for d in /root /data; do mkdir -p $d/tree; for i in $(seq 60); do \
     dd if=/dev/urandom of=$d/tree/$i bs=1k count=$((i*7%97+1)) 2>/dev/null; done; done; sync";
 
 /// Everything on both disks as the disks have it: what each file holds, and
@@ -25,7 +25,7 @@ const DIGEST: &str = "sync; echo 3 >/proc/sys/vm/drop_caches; \
     find / /data -xdev | grep -vE '^/(etc|etc/resolv.conf|proc|run|sys|dev|tmp)$' | sort | xargs stat -c '%n %s %a %u %Y'";
 
 /// The first few things that are not as they were.
-fn differ(then: &str, now: &str) -> String {
+pub fn differ(then: &str, now: &str) -> String {
     let (then, now): (BTreeSet<_>, BTreeSet<_>) = (then.lines().collect(), now.lines().collect());
     let some = |of: &BTreeSet<&str>, not: &BTreeSet<&str>| {
         let lines: Vec<_> = of.difference(not).take(4).copied().collect();
@@ -41,7 +41,7 @@ const FAULTS: &str = "dmesg | grep -ciE 'EXT4-fs (error|warning)|I/O error|corru
 /// over in part, cut short, renamed, removed and made, and a large one.
 /// Every third round leaves them in the guest's cache for it to write out
 /// when it likes.
-fn changes(seed: usize) -> String {
+pub fn changes(seed: usize) -> String {
     let sync = if seed.is_multiple_of(3) { ":" } else { "sync" };
     format!(
         "r={seed}; n() {{ r=$(((r*1103515245+12345)%2147483648)); v=$((r/65536%$1+1)); }}; \
@@ -59,12 +59,12 @@ fn changes(seed: usize) -> String {
 /// Sectors the machine wrote to its disks since it started.
 const WROTE: &str = "awk '$3 ~ /^vd[a-z]$/ {s+=$10} END {print s}' /proc/diskstats";
 
-struct Seen {
-    digest: String,
+pub struct Seen {
+    pub digest: String,
     count: u64,
 }
 
-async fn seen(machine: &MachineHandle) -> Result<Seen> {
+pub async fn seen(machine: &MachineHandle) -> Result<Seen> {
     let faults = ran(machine, FAULTS).await?;
     ensure!(faults.trim() == "0", "its file system found {faults}");
     Ok(Seen {
@@ -133,23 +133,30 @@ pub async fn disk(bed: &Bed, rounds: usize) -> Result<serde_json::Value> {
     }))
 }
 
-/// A machine made from the point has the same files.
-async fn forked(bed: &Bed, point: &PointId, then: &str) -> Result<()> {
+/// What `of` says but for the files that say the machine's own name, which
+/// is written there as it starts.
+pub fn but_its_name(of: &str) -> String {
+    let named = |line: &&str| !line.contains("/etc/hostname") && !line.contains("/etc/hosts");
+    of.lines()
+        .filter(named)
+        .flat_map(|line| [line, "\n"])
+        .collect()
+}
+
+/// A machine made from the point, with a copy of each of its disks.
+pub async fn made_from(bed: &Bed, point: &PointId) -> Result<MachineHandle> {
     let of = bed.client.point(point).ready().await?;
     let data = of.disk("data").context("the point has no data disk")?;
     let data = bed.client.disk(data).copy().wait().await?;
     let data = Block::new("data", &data.id).mount_at("/data");
-    let made = bed.fresh_with(point, Some(data)).await?;
+    bed.fresh_with(point, Some(data)).await
+}
+
+/// A machine made from the point has the same files.
+async fn forked(bed: &Bed, point: &PointId, then: &str) -> Result<()> {
+    let made = made_from(bed, point).await?;
     let same = seen(&made).await.context("in the machine made from it");
     let gone = bed::gone(&made).await;
-    // Its own name is written there as it starts.
-    let but_its_name = |of: &str| -> String {
-        let named = |line: &&str| !line.contains("/etc/hostname") && !line.contains("/etc/hosts");
-        of.lines()
-            .filter(named)
-            .flat_map(|line| [line, "\n"])
-            .collect()
-    };
     let (then, now) = (but_its_name(then), but_its_name(&same?.digest));
     ensure!(now == then, "{}", differ(&then, &now));
     gone

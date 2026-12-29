@@ -61,7 +61,7 @@ pub enum Machine {
     #[command(about = "Bring back a machine that was moved to a worker which has not run it")]
     Back(Back),
     #[command(
-        about = "Put a running machine back to its latest point where it runs, with the memory and disks it had then"
+        about = "Put a running machine back to a point where it runs, with the memory and disks it had then"
     )]
     Rewind(Rewind),
     #[command(about = "Change how many processors and how much memory a running machine has")]
@@ -924,7 +924,7 @@ pub struct Rewind {
     #[arg(
         long,
         value_name = "POINT",
-        help = "the point, which must be the machine's latest; its latest, unless given",
+        help = "the point: one of the machine, or of another made from the same point; its latest, unless given",
         add = completion::thing(Thing::Point)
     )]
     pub to: Option<String>,

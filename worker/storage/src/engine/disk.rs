@@ -117,7 +117,7 @@ impl Chain {
         self
     }
 
-    fn top_down(&self) -> impl Iterator<Item = &Arc<Layer>> {
+    pub(super) fn top_down(&self) -> impl Iterator<Item = &Arc<Layer>> {
         self.live.iter().chain(self.frozen.iter().rev())
     }
 }
@@ -129,9 +129,11 @@ pub struct Disk {
     /// Whether the end of the latest wait for the live layer to take writes
     /// was said yet.
     wait_told: AtomicBool,
-    /// What was written since the live layer was undone last (see `undo`);
-    /// none while it never was, and its map has all of it.
-    pub(super) since: Mutex<Option<super::undo::Runs>>,
+    /// What the disk reads as since it was undone last (see `undo`); none
+    /// while its live layer never was, and that one's map has all it wrote.
+    pub(super) since: Mutex<Option<super::undo::Stands>>,
+    /// The other volume it may be undone to next, or was last.
+    pub(super) onto: Mutex<Option<super::undo::Onto>>,
     /// Held by the undo that goes on.
     pub(super) undoing: Mutex<()>,
 }
@@ -176,6 +178,7 @@ impl Disk {
             chain: RwLock::new(Arc::new(chain.counted(None))),
             wait_told: AtomicBool::new(true),
             since: Mutex::new(None),
+            onto: Mutex::new(None),
             undoing: Mutex::new(()),
         }
     }
@@ -239,6 +242,15 @@ impl Disk {
             Ok(mut held) => *held = chain,
             Err(poisoned) => *poisoned.into_inner() = chain,
         }
+    }
+
+    /// The layers not of its chain that it was undone to, or may be next.
+    pub(super) fn leans_on(&self) -> Vec<LayerName> {
+        let since = self.since.lock().unwrap_or_else(PoisonError::into_inner);
+        let onto = self.onto.lock().unwrap_or_else(PoisonError::into_inner);
+        let since = since.iter().flat_map(|stands| stands.on());
+        let onto = onto.iter().flat_map(|onto| onto.layers());
+        since.chain(onto).cloned().collect()
     }
 
     fn check(&self, at: u64, len: u64) -> Result<(), DiskError> {
@@ -386,7 +398,7 @@ impl Disk {
 
     fn keep_since(&self, write: Write<'_>) {
         let mut since = self.since.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(runs) = &mut *since else {
+        let Some(super::undo::Stands { runs, .. }) = &mut *since else {
             return;
         };
         match write {

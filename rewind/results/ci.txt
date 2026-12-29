@@ -1,0 +1,210 @@
+What rewind/try-state said on GitHub's runners, by run. Each run's own page has the whole output.
+
+https://github.com/iamrobertmoore/virtax-rewind/actions/runs/52447465338
+commit 2b5b2ae6f5a54325fc85f915b93ffe6f0a3ce682
+rewind: 7.0.0-1024-azure, AMD EPYC 9V74 80-Core Processor
+rewind: a_machine_put_back_in_place_is_what_it_was VIRTAX_TRY_ROUNDS=100 VIRTAX_TRY_REVERT=copy
+virtax-try: 100 of 100 restores clean
+test a_machine_put_back_in_place_is_what_it_was ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 43.74s
+rewind: a_machine_put_back_in_place_is_what_it_was VIRTAX_TRY_ROUNDS=100 VIRTAX_TRY_REVERT=drop
+test a_machine_put_back_in_place_is_what_it_was has been running for over 60 seconds
+virtax-try: 100 of 100 restores clean
+test a_machine_put_back_in_place_is_what_it_was ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 81.87s
+rewind: what_a_rewind_leaves_undone_is_always_found VIRTAX_TRY_ROUNDS=10
+virtax-try: left undone, Page: found 10 of 10
+virtax-try: left undone, Queue: found 10 of 10
+virtax-try: left undone, Register: found 10 of 10
+test what_a_rewind_leaves_undone_is_always_found ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 8.70s
+rewind: no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000
+virtax-try: wrong reads in 1000 rewinds each, by what was left undone: {"Nothing": 0, "Translations": 0}
+test no_processor_reads_through_page_tables_of_the_time_given_up ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 18.06s
+
+https://github.com/iamrobertmoore/virtax-rewind/actions/runs/52448723043
+commit 35a81156bed561346c1df2f2cd06b856cbd12a88
+rewind: 7.0.0-1024-azure, AMD EPYC 7763 64-Core Processor
+rewind: a_machine_put_back_in_place_is_what_it_was VIRTAX_TRY_ROUNDS=100 VIRTAX_TRY_REVERT=copy
+virtax-try: 100 of 100 restores clean
+test a_machine_put_back_in_place_is_what_it_was ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 49.66s
+rewind: a_machine_put_back_in_place_is_what_it_was VIRTAX_TRY_ROUNDS=100 VIRTAX_TRY_REVERT=drop
+virtax-try: 100 of 100 restores clean
+test a_machine_put_back_in_place_is_what_it_was ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 98.27s
+rewind: what_a_rewind_leaves_undone_is_always_found VIRTAX_TRY_ROUNDS=10
+virtax-try: left undone, Page: found 10 of 10
+virtax-try: left undone, Queue: found 10 of 10
+virtax-try: left undone, Register: found 10 of 10
+test what_a_rewind_leaves_undone_is_always_found ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 9.75s
+rewind: no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000
+virtax-try: wrong reads in 1000 rewinds each, by what was left undone: {"Nothing": 0, "Translations": 284}
+test no_processor_reads_through_page_tables_of_the_time_given_up ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 20.02s
+
+https://github.com/iamrobertmoore/virtax-rewind/actions/runs/52457571250
+commit e64a27da8fd18d58f3df67d55a9116c9cabd9fab
+rewind: 7.0.0-1024-azure, Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz
+rewind: a_machine_put_back_in_place_is_what_it_was VIRTAX_TRY_ROUNDS=100 VIRTAX_TRY_REVERT=copy
+virtax-try: 100 of 100 restores clean
+test a_machine_put_back_in_place_is_what_it_was ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 44.21s
+rewind: a_machine_put_back_in_place_is_what_it_was VIRTAX_TRY_ROUNDS=100 VIRTAX_TRY_REVERT=drop
+virtax-try: 100 of 100 restores clean
+test a_machine_put_back_in_place_is_what_it_was ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 78.48s
+rewind: what_a_rewind_leaves_undone_is_always_found VIRTAX_TRY_ROUNDS=10
+virtax-try: left undone, Page: found 10 of 10
+virtax-try: left undone, Queue: found 10 of 10
+virtax-try: left undone, Register: found 10 of 10
+test what_a_rewind_leaves_undone_is_always_found ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 9.06s
+rewind: no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000
+virtax-try: wrong reads in 1000 rewinds each, by what was left undone: {"Nothing": 0, "Translations": 292}
+test no_processor_reads_through_page_tables_of_the_time_given_up ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 17.12s
+
+https://github.com/iamrobertmoore/virtax-rewind/actions/runs/52462022887
+commit 4683eecb434a6aa447aaea26cc9ea5bb0d097cda
+rewind: 7.0.0-1024-azure, INTEL(R) XEON(R) PLATINUM 8573C
+rewind: a_machine_put_back_in_place_is_what_it_was VIRTAX_TRY_ROUNDS=100 VIRTAX_TRY_REVERT=copy
+virtax-try: 100 of 100 restores clean
+test a_machine_put_back_in_place_is_what_it_was ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 46.15s
+rewind: a_machine_put_back_in_place_is_what_it_was VIRTAX_TRY_ROUNDS=100 VIRTAX_TRY_REVERT=drop
+virtax-try: 100 of 100 restores clean
+test a_machine_put_back_in_place_is_what_it_was ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 85.41s
+rewind: what_a_rewind_leaves_undone_is_always_found VIRTAX_TRY_ROUNDS=10
+virtax-try: left undone, Page: found 10 of 10
+virtax-try: left undone, Queue: found 10 of 10
+virtax-try: left undone, Register: found 10 of 10
+test what_a_rewind_leaves_undone_is_always_found ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 10.07s
+rewind: no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000
+virtax-try: wrong reads in 1000 rewinds each, by what was left undone: {"Nothing": 0, "Translations": 257}
+test no_processor_reads_through_page_tables_of_the_time_given_up ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 17.78s
+
+https://github.com/iamrobertmoore/virtax-rewind/actions/runs/52473541492
+commit 574c655df4cf63662ca69d6ebbee4da34f8f5a6b
+rewind: 7.0.0-1024-azure, AMD EPYC 9V74 80-Core Processor
+rewind: a_machine_put_back_in_place_is_what_it_was VIRTAX_TRY_ROUNDS=100 VIRTAX_TRY_REVERT=copy
+virtax-try: 100 of 100 restores clean
+test a_machine_put_back_in_place_is_what_it_was ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 43.87s
+rewind: a_machine_put_back_in_place_is_what_it_was VIRTAX_TRY_ROUNDS=100 VIRTAX_TRY_REVERT=drop
+virtax-try: 100 of 100 restores clean
+test a_machine_put_back_in_place_is_what_it_was ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 80.86s
+rewind: what_a_rewind_leaves_undone_is_always_found VIRTAX_TRY_ROUNDS=10
+virtax-try: left undone, Page: found 10 of 10
+virtax-try: left undone, Queue: found 10 of 10
+virtax-try: left undone, Register: found 10 of 10
+test what_a_rewind_leaves_undone_is_always_found ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 9.71s
+rewind: no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000 VIRTAX_TRY_CPUS=1
+virtax-try: wrong reads in 1000 rewinds each of 1 processors, by what was left undone: {"Nothing": 0, "Translations": 263}
+test no_processor_reads_through_page_tables_of_the_time_given_up ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 18.99s
+rewind: no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000 VIRTAX_TRY_CPUS=2
+virtax-try: wrong reads in 1000 rewinds each of 2 processors, by what was left undone: {"Nothing": 0, "Translations": 410}
+test no_processor_reads_through_page_tables_of_the_time_given_up ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 26.94s
+rewind: no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000 VIRTAX_TRY_CPUS=4
+virtax-try: wrong reads in 1000 rewinds each of 4 processors, by what was left undone: {"Nothing": 0, "Translations": 181}
+test no_processor_reads_through_page_tables_of_the_time_given_up ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 38.84s
+
+https://github.com/iamrobertmoore/virtax-rewind/actions/runs/52478069174
+commit 79b5f0bbac00fedccc4d8571fd31147d729fef1f
+rewind: 7.0.0-1024-azure, AMD EPYC 9V74 80-Core Processor
+rewind: a_machine_put_back_in_place_is_what_it_was VIRTAX_TRY_ROUNDS=100 VIRTAX_TRY_REVERT=copy
+virtax-try: 100 of 100 restores clean
+test a_machine_put_back_in_place_is_what_it_was ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 43.01s
+rewind: a_machine_put_back_in_place_is_what_it_was VIRTAX_TRY_ROUNDS=100 VIRTAX_TRY_REVERT=drop
+virtax-try: 100 of 100 restores clean
+test a_machine_put_back_in_place_is_what_it_was ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 81.32s
+rewind: what_a_rewind_leaves_undone_is_always_found VIRTAX_TRY_ROUNDS=10
+virtax-try: left undone, Page: found 10 of 10
+virtax-try: left undone, Queue: found 10 of 10
+virtax-try: left undone, Register: found 10 of 10
+test what_a_rewind_leaves_undone_is_always_found ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 8.99s
+rewind: no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000 VIRTAX_TRY_CPUS=1
+virtax-try: wrong reads in 1000 rewinds each of 1 processors, by what was left undone: {"Nothing": 0, "Translations": 285}
+test no_processor_reads_through_page_tables_of_the_time_given_up ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 18.54s
+rewind: no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000 VIRTAX_TRY_CPUS=2
+virtax-try: wrong reads in 1000 rewinds each of 2 processors, by what was left undone: {"Nothing": 0, "Translations": 450}
+test no_processor_reads_through_page_tables_of_the_time_given_up ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 25.47s
+rewind: no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000 VIRTAX_TRY_CPUS=4
+virtax-try: wrong reads in 1000 rewinds each of 4 processors, by what was left undone: {"Nothing": 0, "Translations": 230}
+test no_processor_reads_through_page_tables_of_the_time_given_up ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 32.67s
+
+https://github.com/iamrobertmoore/virtax-rewind/actions/runs/52482511838
+commit 71af41a32d5fab54ab283d7067934095a13a9409
+rewind: 7.0.0-1024-azure, AMD EPYC 7763 64-Core Processor
+rewind: a_machine_put_back_in_place_is_what_it_was VIRTAX_TRY_ROUNDS=100 VIRTAX_TRY_REVERT=copy
+virtax-try: 100 of 100 restores clean
+test a_machine_put_back_in_place_is_what_it_was ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 51.57s
+rewind: a_machine_put_back_in_place_is_what_it_was VIRTAX_TRY_ROUNDS=100 VIRTAX_TRY_REVERT=drop
+virtax-try: 100 of 100 restores clean
+test a_machine_put_back_in_place_is_what_it_was ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 98.23s
+rewind: what_a_rewind_leaves_undone_is_always_found VIRTAX_TRY_ROUNDS=10
+virtax-try: left undone, Page: found 10 of 10
+virtax-try: left undone, Queue: found 10 of 10
+virtax-try: left undone, Register: found 10 of 10
+test what_a_rewind_leaves_undone_is_always_found ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 10.01s
+rewind: no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000 VIRTAX_TRY_CPUS=1
+virtax-try: wrong reads in 1000 rewinds each of 1 processors, by what was left undone: {"Nothing": 0, "Translations": 290}
+test no_processor_reads_through_page_tables_of_the_time_given_up ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 19.98s
+rewind: no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000 VIRTAX_TRY_CPUS=2
+virtax-try: wrong reads in 1000 rewinds each of 2 processors, by what was left undone: {"Nothing": 0, "Translations": 304}
+test no_processor_reads_through_page_tables_of_the_time_given_up ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 27.75s
+rewind: no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000 VIRTAX_TRY_CPUS=4
+virtax-try: wrong reads in 1000 rewinds each of 4 processors, by what was left undone: {"Nothing": 0, "Translations": 81}
+test no_processor_reads_through_page_tables_of_the_time_given_up ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 40.66s
+
+https://github.com/iamrobertmoore/virtax-rewind/actions/runs/52515299668
+commit aebc5a63df539029977a0c5c81dbce97c38000f6
+rewind: 7.0.0-1024-azure, AMD EPYC 9V74 80-Core Processor
+rewind: a_machine_put_back_in_place_is_what_it_was VIRTAX_TRY_ROUNDS=100 VIRTAX_TRY_REVERT=copy
+virtax-try: 100 of 100 restores clean
+test a_machine_put_back_in_place_is_what_it_was ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 44.82s
+rewind: a_machine_put_back_in_place_is_what_it_was VIRTAX_TRY_ROUNDS=100 VIRTAX_TRY_REVERT=drop
+virtax-try: 100 of 100 restores clean
+test a_machine_put_back_in_place_is_what_it_was ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 79.87s
+rewind: what_a_rewind_leaves_undone_is_always_found VIRTAX_TRY_ROUNDS=10
+virtax-try: left undone, Page: found 10 of 10
+virtax-try: left undone, Queue: found 10 of 10
+virtax-try: left undone, Register: found 10 of 10
+test what_a_rewind_leaves_undone_is_always_found ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 9.13s
+rewind: no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000 VIRTAX_TRY_CPUS=1
+virtax-try: wrong reads in 1000 rewinds each of 1 processors, by what was left undone: {"Nothing": 0, "Translations": 277}
+test no_processor_reads_through_page_tables_of_the_time_given_up ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 19.37s
+rewind: no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000 VIRTAX_TRY_CPUS=2
+virtax-try: wrong reads in 1000 rewinds each of 2 processors, by what was left undone: {"Nothing": 0, "Translations": 392}
+test no_processor_reads_through_page_tables_of_the_time_given_up ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 32.43s
+rewind: no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000 VIRTAX_TRY_CPUS=4
+virtax-try: wrong reads in 1000 rewinds each of 4 processors, by what was left undone: {"Nothing": 0, "Translations": 198}
+test no_processor_reads_through_page_tables_of_the_time_given_up ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 39.21s

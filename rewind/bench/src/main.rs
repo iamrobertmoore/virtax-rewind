@@ -12,6 +12,9 @@
 //! and a third is captured and forked, and watches what the host holds.
 //! `disk` has a machine write to its disks, puts it back, and reads every
 //! file back from them.
+//! `tree` has three machines go to random points of the tree they grow, their
+//! own and each other's, and looks each over whole.
+//! `branches` times a machine that goes from one point to another beside it.
 //! `after` has a machine that was put back use a connection open at its
 //! point, be forked, hibernate and wake.
 //! `kills` ends the worker, the storage server or the vmm while a rewind goes
@@ -24,6 +27,7 @@
 
 mod after;
 mod bed;
+mod branches;
 mod clean;
 mod count;
 mod crash;
@@ -34,8 +38,10 @@ mod kills;
 mod rates;
 mod redis;
 mod refusals;
+mod search;
 mod soak;
 mod summary;
+mod tree;
 
 use anyhow::{Context as _, Result};
 use clap::Parser;
@@ -113,6 +119,40 @@ enum Bench {
     Disk {
         #[arg(long, default_value_t = 100)]
         rounds: usize,
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
+    /// Three machines go to any point of a tree of them, each looked over.
+    Tree {
+        #[arg(long, default_value_t = 100)]
+        rounds: usize,
+        /// How many points the tree has at most.
+        #[arg(long, default_value_t = 10)]
+        points: usize,
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
+    /// How long going from one branch to another takes, by what each wrote.
+    Branches {
+        #[arg(long, default_value_t = 20)]
+        rounds: usize,
+        /// Leaves out the rows that write more than this to the disk.
+        #[arg(long, default_value_t = 256)]
+        most_mib: u64,
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
+    /// A search through the states of a loaded Redis: every step begins from a
+    /// state found earlier, and is kept as a point.
+    Search {
+        #[arg(long, default_value_t = 60)]
+        steps: usize,
+        #[arg(long, value_enum, default_value_t = Reset::Rewind)]
+        reset: Reset,
+        #[arg(long, default_value_t = 200_000)]
+        keys: usize,
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
         #[arg(long)]
         out: Option<std::path::PathBuf>,
     },
@@ -198,8 +238,10 @@ async fn main() -> Result<()> {
     };
     let bed = match bench {
         Bench::Hunt { ref image, .. } => Bed::make(image, hunt::RUNS, "true").await?,
-        Bench::Crash { .. } => Bed::make(hunt::IMAGE, hunt::RUNS, "true").await?,
-        Bench::Disk { .. } => {
+        Bench::Crash { .. } | Bench::Search { .. } => {
+            Bed::make(hunt::IMAGE, hunt::RUNS, "true").await?
+        }
+        Bench::Disk { .. } | Bench::Tree { .. } | Bench::Branches { .. } => {
             let up = "until [ -s /run/count ]; do sleep 0.01; done";
             let size = bed::size()?;
             Bed::with(bed::IMAGE, bed::COUNTS, up, bed::Root::OnDisk, size).await?
@@ -217,6 +259,16 @@ async fn main() -> Result<()> {
         | Bench::Soak { .. }
         | Bench::Summary { .. } => return Ok(()),
         Bench::Disk { rounds, out } => (disk::disk(&bed, rounds).await, out),
+        Bench::Branches {
+            rounds,
+            most_mib,
+            out,
+        } => (branches::branches(&bed, rounds, most_mib).await, out),
+        Bench::Tree {
+            rounds,
+            points,
+            out,
+        } => (tree::tree(&bed, rounds, points).await, out),
         Bench::Clean {
             rounds,
             writes,
@@ -246,6 +298,13 @@ async fn main() -> Result<()> {
             let span = Duration::from_secs(seconds);
             (crash::crash(&bed, reset, span, keys).await, out)
         }
+        Bench::Search {
+            steps,
+            reset,
+            keys,
+            seed,
+            out,
+        } => (search::search(&bed, steps, reset, keys, seed).await, out),
         Bench::Hunt {
             seconds,
             reset,

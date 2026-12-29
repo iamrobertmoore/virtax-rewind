@@ -780,14 +780,18 @@ impl crate::storage_server::Storage for Blocks {
             volumes,
             most,
             within_ms,
+            onto,
         } = request.into_inner();
         let until = Instant::now() + Duration::from_millis(within_ms);
         let volumes = reading(move || {
+            let onto = |volume: &str| onto.get(volume).cloned().map(VolumeName::from);
             let written = volumes
                 .into_iter()
                 .map(|volume| {
-                    let since = engine.since(&VolumeName::from(volume.clone()))?;
+                    let since =
+                        engine.since(&VolumeName::from(volume.clone()), onto(&volume).as_ref())?;
                     Ok(crate::written_answer::Volume {
+                        onto: onto(&volume).map(String::from).unwrap_or_default(),
                         volume,
                         live: since.live.into(),
                         top: since.top.map(String::from).unwrap_or_default(),
@@ -797,7 +801,8 @@ impl crate::storage_server::Storage for Blocks {
                 .collect::<Result<Vec<_>, EngineError>>()?;
             if written.iter().map(|volume| volume.bytes).sum::<u64>() <= most {
                 for volume in written.iter().filter(|volume| volume.bytes > 0) {
-                    engine.read_below(&VolumeName::from(volume.volume.clone()), until)?;
+                    let onto = onto(&volume.volume);
+                    engine.read_below(&volume.volume.clone().into(), onto.as_ref(), until)?;
                 }
             }
             Ok(written)
@@ -816,7 +821,13 @@ impl crate::storage_server::Storage for Blocks {
         let answer = reading(move || {
             let mut answer = crate::UndoAnswer::default();
             for volume in volumes {
-                let undone = engine.undo(&volume.volume.into(), &volume.live.into(), until)?;
+                let onto = Some(volume.onto).filter(|onto| !onto.is_empty());
+                let undone = engine.undo(
+                    &volume.volume.into(),
+                    &volume.live.into(),
+                    onto.map(VolumeName::from).as_ref(),
+                    until,
+                )?;
                 answer.bytes += undone.bytes;
                 answer.left += undone.left;
             }

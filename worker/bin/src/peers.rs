@@ -117,7 +117,7 @@ pub struct Rewound {
     pub held_still_us: u64,
 }
 
-/// Why a machine was not put back to its latest point.
+/// Why a machine was not put back to the point.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotRewound {
     /// A point of it is asked for and not taken yet: asked again shortly, it

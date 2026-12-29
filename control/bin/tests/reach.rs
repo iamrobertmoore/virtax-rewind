@@ -173,7 +173,7 @@ impl Reach for Fake {
         {
             return Err(virtax_program::failure(
                 Code::FailedPrecondition,
-                format!("the machine is not put back to its latest point: {why}"),
+                format!("the machine is not put back to the point: {why}"),
                 "virtax.machine.CannotRewind",
                 &virtax_machine::proto::CannotRewind {
                     machine: request.machine,

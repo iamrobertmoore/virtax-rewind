@@ -6,8 +6,11 @@ use std::path::Path;
 use virtax_machine::Bytes;
 
 use crate::abi::{self, Plain};
-use crate::failures::{FrozenSince, NoSuchLayer, NoSuchMemory, RevertFailure, unknown};
-use crate::names::{MemoryLayerName, MemoryName};
+use crate::failures::{
+    Error, FrozenSince, LayerExists, LayerIncomplete, NoSuchLayer, NoSuchMemory, RebaseFailure,
+    RevertFailure, Unencodable, unknown,
+};
+use crate::names::{MemoryLayerName, MemoryName, decoded};
 use crate::{MEMORY, open_device};
 
 pub struct Memory {
@@ -100,10 +103,7 @@ impl Memory {
             dropped: 0,
             copied: 0,
             failure: abi::NONE,
-            mode: match revert {
-                Revert::Drop => abi::REVERT_DROP,
-                Revert::Copy => abi::REVERT_COPY,
-            },
+            mode: revert.mode(),
         };
         // SAFETY: the argument is the struct this ioctl takes, and lives through the call.
         unsafe { abi::revert(self.file.as_raw_fd(), &mut argument) }?;
@@ -119,9 +119,55 @@ impl Memory {
             (other, _) => return Err(unknown(other)),
         })
     }
+
+    /// Puts the region whose own layer is `own` on the layers of `over`, from
+    /// the lowest up, with an own layer named `new` that holds nothing they
+    /// do not, and says how many pages it gave back and copied over: those of
+    /// the layers that differ, not the memory's. The region stays the same
+    /// one, mapped where it was. When it is refused nothing is changed, but
+    /// for a freeze that came into it. The caller has stopped whatever writes
+    /// the memory.
+    /// A module of an ABI before [`crate::REBASES`] does not know the call
+    /// (ENOTTY).
+    pub fn rebase(
+        &self,
+        own: &MemoryLayerName,
+        over: &[MemoryLayerName],
+        new: &MemoryLayerName,
+        revert: Revert,
+    ) -> Result<Result<Reverted, RebaseFailure>, Error<Unencodable>> {
+        if over.len() >= abi::MOST_LAYERS {
+            return Err(Error::Failed(Unencodable::Deep));
+        }
+        let mut argument = abi::Rebase::zeroed();
+        argument.own = own.encode();
+        argument.new = new.encode();
+        argument.mode = revert.mode();
+        argument.depth = u32::try_from(over.len()).map_err(|_| Error::Failed(Unencodable::Deep))?;
+        for (slot, layer) in argument.over.iter_mut().zip(over) {
+            *slot = layer.encode();
+        }
+        // SAFETY: the argument is the struct this ioctl takes, and lives through the call.
+        unsafe { abi::rebase(self.file.as_raw_fd(), &mut *argument) }.map_err(io::Error::from)?;
+        let missing = || MemoryLayerName(decoded(&argument.missing));
+        Ok(match argument.failure {
+            abi::NONE => Ok(Reverted {
+                dropped: argument.dropped,
+                copied: argument.copied,
+            }),
+            abi::FROZEN_SINCE => Err(RebaseFailure::FrozenSince(FrozenSince)),
+            abi::NO_SUCH_LAYER => Err(RebaseFailure::NoSuchLayer(NoSuchLayer { layer: missing() })),
+            abi::LAYER_INCOMPLETE => Err(RebaseFailure::LayerIncomplete(LayerIncomplete {
+                layer: missing(),
+            })),
+            abi::LAYER_EXISTS => Err(RebaseFailure::LayerExists(LayerExists { layer: missing() })),
+            other => return Err(unknown(other).into()),
+        })
+    }
 }
 
-/// How [`Memory::revert`] undoes a page written since the freeze.
+/// How [`Memory::revert`] and [`Memory::rebase`] undo a page written since
+/// the freeze.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Revert {
     /// Gives the page back: the next access faults, and the next write copies
@@ -133,7 +179,17 @@ pub enum Revert {
     Copy,
 }
 
-/// How many pages [`Memory::revert`] gave back, and how many it copied over.
+impl Revert {
+    fn mode(self) -> u32 {
+        match self {
+            Self::Drop => abi::REVERT_DROP,
+            Self::Copy => abi::REVERT_COPY,
+        }
+    }
+}
+
+/// How many pages [`Memory::revert`] or [`Memory::rebase`] gave back, and how
+/// many it copied over.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Reverted {
     pub dropped: u64,

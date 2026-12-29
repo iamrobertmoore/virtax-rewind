@@ -1055,6 +1055,8 @@ struct Held {
     rewinds: Vec<(Vec<u8>, i32)>,
     /// The layers the last of them was to undo.
     rewound_own: Vec<String>,
+    /// Where the last one put the machine's regions, when on other layers.
+    rewound_onto: Vec<vmm::rewind_request::Onto>,
     /// The disks the last of them left to be undone.
     owed: Vec<vmm::OwedDisk>,
     /// What it answers a rewind with, when not that it made it.
@@ -1823,6 +1825,7 @@ impl Vmm for FakeVmm {
         );
         held.rewinds.push((request.state, request.undo));
         held.rewound_own = request.own;
+        held.rewound_onto = request.onto;
         if let Some(refused) = held.refuses_rewind.clone() {
             return Err(refused);
         }

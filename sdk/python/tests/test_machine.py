@@ -207,12 +207,14 @@ def test_rewind(control: str) -> None:
         second = client.machine.capture(machine)
         assert client.machine.rewind(machine, second).point == second.id
         assert client.machine.rewind(machine.id, second.id).point == second.id
+        assert client.machine.rewind(machine, first).point == first.id
+        elsewhere = client.machine.capture(made(client))
         try:
-            client.machine.rewind(machine, first)
+            client.machine.rewind(machine, elsewhere)
         except virtax.Conflict as error:
             assert error.failure == virtax.CannotRewind(
                 machine=machine.id,
-                why=f"its latest point is {second.id}, and it goes back to no other",
+                why=f"it cannot go to {elsewhere.id}: their memory did not begin as the same",
                 left="running",
             )
         else:

@@ -1800,7 +1800,7 @@ fn an_undo_is_ended_by_a_storage_server_that_started_again() {
     let mut within = Duration::from_micros(100);
     loop {
         let undone = engine
-            .undo(&v, &first, Instant::now() + within)
+            .undo(&v, &first, None, Instant::now() + within)
             .expect("a part");
         assert!(undone.left > 0, "it was ended before the server was");
         if undone.bytes > 0 {
@@ -1813,7 +1813,7 @@ fn an_undo_is_ended_by_a_storage_server_that_started_again() {
     drop(engine);
     let engine = place.worker("worker-0");
     let soon = Instant::now() + Duration::from_secs(30);
-    assert_eq!(engine.undo(&v, &first, soon).expect("undo").left, 0);
+    assert_eq!(engine.undo(&v, &first, None, soon).expect("undo").left, 0);
     let mut now = vec![0; size as usize];
     let disk = engine.warm(&v).expect("warm");
     disk.read(0, &mut now).expect("a read");
@@ -1845,7 +1845,7 @@ fn a_volume_undone_reads_as_at_its_latest_freeze_everywhere() {
     disk.write_zeroes(MIB, 3 * 4096).expect("zeroes");
     engine.freeze(&v, first.clone()).expect("freeze");
     let then = everything(&disk);
-    let since = engine.since(&v).expect("since");
+    let since = engine.since(&v, None).expect("since");
     assert_eq!((&since.live, since.bytes), (&first, 0));
     assert_eq!(since.top, Some(LayerName::from("v-0")));
 
@@ -1858,48 +1858,64 @@ fn a_volume_undone_reads_as_at_its_latest_freeze_everywhere() {
         random % below
     };
     for round in 0..40 {
+        // What is to be undone: not where zeros are written over zeros.
         let mut touched = vec![false; (size / 512) as usize];
         for _ in 0..30 {
             let sectors = 1 + draw(120);
             let sector = draw(size / 512 - sectors);
-            match draw(4) {
+            let how = draw(4);
+            match how {
                 0 => disk.write_zeroes(sector * 512, sectors * 512),
                 1 => disk.discard(sector * 512, sectors * 512),
                 _ => disk.write(sector * 512, &pattern(round + 2, (sectors * 512) as usize)),
             }
             .expect("a write");
-            touched[sector as usize..(sector + sectors) as usize].fill(true);
+            for sector in sector as usize..(sector + sectors) as usize {
+                let zeros = then[sector * 512..][..512].iter().all(|byte| *byte == 0);
+                touched[sector] = how > 1 || !zeros;
+            }
         }
         let bytes = touched.iter().filter(|touched| **touched).count() as u64 * 512;
         assert!(everything(&disk) != then, "round {round} changed nothing");
-        assert_eq!(engine.since(&v).expect("since").bytes, bytes);
+        assert_eq!(engine.since(&v, None).expect("since").bytes, bytes);
         assert!(
-            engine.undo(&v, &second, soon()).is_err(),
+            engine.undo(&v, &second, None, soon()).is_err(),
             "another layer's name"
         );
-        assert_eq!(engine.undo(&v, &first, soon()).expect("undo").bytes, bytes);
+        assert_eq!(
+            engine.undo(&v, &first, None, soon()).expect("undo").bytes,
+            bytes
+        );
         assert!(everything(&disk) == then, "round {round} is not undone");
-        assert_eq!(engine.undo(&v, &first, soon()).expect("again").bytes, 0);
+        assert_eq!(
+            engine.undo(&v, &first, None, soon()).expect("again").bytes,
+            0
+        );
     }
 
     // One given no time undoes nothing, says so, and leaves it to the next.
     disk.write(MIB, &pattern(8, 8192)).expect("a write");
-    let none = engine.undo(&v, &first, Instant::now()).expect("no time");
+    let none = engine
+        .undo(&v, &first, None, Instant::now())
+        .expect("no time");
     assert_eq!((none.bytes, none.left), (0, 8192));
-    assert_eq!(engine.since(&v).expect("since").bytes, 8192);
-    assert_eq!(engine.undo(&v, &first, soon()).expect("undo").bytes, 8192);
+    assert_eq!(engine.since(&v, None).expect("since").bytes, 8192);
+    assert_eq!(
+        engine.undo(&v, &first, None, soon()).expect("undo").bytes,
+        8192
+    );
     assert!(everything(&disk) == then);
 
     // One given too little undoes a part, and the next goes on from there.
     disk.write(0, &pattern(11, size as usize)).expect("a write");
-    assert!(engine.read_below(&v, Instant::now()).is_err());
-    engine.read_below(&v, soon()).expect("read");
+    assert!(engine.read_below(&v, None, Instant::now()).is_err());
+    engine.read_below(&v, None, soon()).expect("read");
     let (mut left, mut within) = (size, Duration::from_micros(200));
     while left > 0 {
-        let undone = engine.undo(&v, &first, Instant::now() + within);
+        let undone = engine.undo(&v, &first, None, Instant::now() + within);
         let undone = undone.expect("a part");
         assert_eq!(undone.bytes + undone.left, left, "it goes on, not again");
-        assert_eq!(engine.since(&v).expect("since").bytes, undone.left);
+        assert_eq!(engine.since(&v, None).expect("since").bytes, undone.left);
         left = undone.left;
         within *= 2;
     }
@@ -1911,10 +1927,13 @@ fn a_volume_undone_reads_as_at_its_latest_freeze_everywhere() {
     engine.freeze(&v, second.clone()).expect("freeze");
     disk.write(0, &pattern(10, MIB as usize)).expect("a write");
     assert!(
-        engine.undo(&v, &first, soon()).is_err(),
+        engine.undo(&v, &first, None, soon()).is_err(),
         "it was frozen since"
     );
-    assert_eq!(engine.undo(&v, &second, soon()).expect("undo").bytes, MIB);
+    assert_eq!(
+        engine.undo(&v, &second, None, soon()).expect("undo").bytes,
+        MIB
+    );
     assert!(everything(&disk) == everywhere);
 
     // The pool has the same, for another worker.
@@ -1927,6 +1946,163 @@ fn a_volume_undone_reads_as_at_its_latest_freeze_everywhere() {
     let other = place.worker("worker-1");
     let copy = other.warm(&VolumeName::from("copy")).expect("warm");
     assert!(everything(&copy) == everywhere, "the pool has it otherwise");
+}
+
+/// A volume made to read as any of a tree of frozen ones, its own points and
+/// another volume's, at random, written in between, frozen into new ones, and
+/// its storage server started again now and then: it always reads as the one
+/// asked for, here and from the pool, and the others stay as they were.
+#[test]
+fn a_volume_reads_as_any_frozen_one_it_is_undone_to() {
+    let place = Place::new(2048 * MIB, 4 * MIB, MIB);
+    let size = 4 * MIB;
+    let mut random = 0x2545_f491_4f6c_dd1du64;
+    let mut draw = |below: u64| {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        random % below
+    };
+    let volumes = [VolumeName::from("v"), VolumeName::from("w")];
+    let mut engine = place.worker("worker-0");
+    place
+        .record
+        .put("base", size, &[], Some("base-0"), Some("worker-0"));
+    let base = engine.warm(&VolumeName::from("base")).expect("warm");
+    base.write(0, &pattern(1, MIB as usize)).expect("a write");
+    engine
+        .freeze(&VolumeName::from("base"), LayerName::from("base-1"))
+        .expect("freeze");
+    drop(base);
+    let everything = |disk: &Disk| {
+        let mut bytes = vec![0; size as usize];
+        disk.read(0, &mut bytes).expect("a read");
+        bytes
+    };
+    // Each volume's frozen layers and live one, and the points: each a frozen
+    // volume of its own, with what it reads as.
+    let mut chains = [
+        (vec![String::from("base-0")], String::from("v-0")),
+        (vec![String::from("base-0")], String::from("w-0")),
+    ];
+    let record = |volume: &VolumeName, (frozen, live): &(Vec<String>, String)| {
+        let frozen: Vec<&str> = frozen.iter().map(String::as_str).collect();
+        place
+            .record
+            .put(volume.as_str(), size, &frozen, Some(live), Some("worker-0"));
+    };
+    for (volume, chain) in volumes.iter().zip(&chains) {
+        record(volume, chain);
+    }
+    let first = everything(&engine.warm(&volumes[0]).expect("warm"));
+    let mut now = [first.clone(), first];
+    let mut points: Vec<(VolumeName, Vec<u8>)> = Vec::new();
+    let soon = || Instant::now() + Duration::from_secs(30);
+    let (mut undone, mut parts, mut again) = (0, 0, 0);
+    for step in 0..400u32 {
+        let which = draw(2) as usize;
+        let volume = &volumes[which];
+        let disk = engine.warm(volume).expect("warm");
+        for _ in 0..draw(6) {
+            let sectors = 1 + draw(64);
+            let sector = draw(size / 512 - sectors);
+            let (at, len) = (sector * 512, sectors * 512);
+            let data = match draw(4) {
+                0 => {
+                    disk.write_zeroes(at, len).expect("zeroes");
+                    vec![0; len as usize]
+                }
+                _ => {
+                    let data = pattern(u64::from(step) + 2, len as usize);
+                    disk.write(at, &data).expect("a write");
+                    data
+                }
+            };
+            now[which][at as usize..(at + len) as usize].copy_from_slice(&data);
+        }
+        if points.len() < 40 && draw(8) == 0 || points.is_empty() {
+            let live = format!("{volume}-at-{step}");
+            engine
+                .freeze(volume, LayerName::from(live.as_str()))
+                .expect("freeze");
+            let (frozen, top) = &mut chains[which];
+            frozen.push(std::mem::replace(top, live));
+            record(volume, &chains[which]);
+            let point = format!("point-{step}");
+            let frozen: Vec<&str> = chains[which].0.iter().map(String::as_str).collect();
+            place.record.put(&point, size, &frozen, None, None);
+            points.push((VolumeName::from(point.as_str()), now[which].clone()));
+        } else {
+            let (point, then) = &points[draw(points.len() as u64) as usize];
+            let live = LayerName::from(chains[which].1.as_str());
+            let told = engine.since(volume, Some(point)).unwrap_or_else(|why| {
+                panic!("step {step}, {volume} to {point}, {again} restarts: {why}")
+            });
+            if draw(2) == 0 {
+                engine
+                    .read_below(volume, Some(point), soon())
+                    .expect("read");
+            }
+            // One in four is cut short, by its time or by its storage server
+            // ending, and a next one ends it.
+            if draw(4) == 0 {
+                let within = Duration::from_micros(draw(400));
+                let part = engine
+                    .undo(volume, &live, Some(point), Instant::now() + within)
+                    .expect("a part");
+                assert_eq!(part.bytes + part.left, told.bytes);
+                parts += u32::from(part.left > 0 && part.bytes > 0);
+                if draw(3) == 0 {
+                    drop(disk);
+                    let _ = engine.stop();
+                    drop(engine);
+                    engine = place.worker("worker-0");
+                    again += 1;
+                }
+            }
+            let rest = engine
+                .undo(volume, &live, Some(point), soon())
+                .expect("undo");
+            assert_eq!(rest.left, 0);
+            assert_eq!(engine.since(volume, Some(point)).expect("since").bytes, 0);
+            now[which].clone_from(then);
+            undone += 1;
+        }
+        for (volume, now) in volumes.iter().zip(&now) {
+            let disk = engine.warm(volume).expect("warm");
+            assert!(everything(&disk) == *now, "step {step}: {volume} differs");
+        }
+    }
+    println!(
+        "{undone} undone to one of {} points, {parts} in parts, {again} over a restart",
+        points.len()
+    );
+    assert!(undone > 200 && parts > 5 && again > 5);
+
+    // Another size, a volume still written, and none at all are refused.
+    let (v, live) = (&volumes[0], LayerName::from(chains[0].1.as_str()));
+    place
+        .record
+        .put("larger", 2 * size, &["base-0"], None, None);
+    for wrong in ["larger", "w", "no-such"] {
+        let wrong = VolumeName::from(wrong);
+        assert!(engine.undo(v, &live, Some(&wrong), soon()).is_err());
+    }
+    assert!(everything(&engine.warm(v).expect("warm")) == now[0]);
+
+    // The pool has the points as they were, and the volume as it was put.
+    engine.freeze(v, LayerName::from("v-last")).expect("freeze");
+    settle(&engine);
+    let (frozen, top) = &chains[0];
+    let mut frozen: Vec<&str> = frozen.iter().map(String::as_str).collect();
+    frozen.push(top);
+    place.record.put("copy", size, &frozen, None, None);
+    points.push((VolumeName::from("copy"), now[0].clone()));
+    let other = place.worker("worker-1");
+    for (point, then) in &points {
+        let disk = other.warm(point).expect("warm a point elsewhere");
+        assert!(everything(&disk) == *then, "{point} is not as it was");
+    }
 }
 
 #[test]

@@ -427,9 +427,12 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         let begin = wanted.begin.as_ref()?;
         // A machine carried on from a point of another machine: each net's
         // address there, which its device is still named for.
-        let former = carried_from(&self.parts.cluster.state(), id, wanted)
-            .map(|point| point.shape.nets.clone())
-            .unwrap_or_default();
+        let former = match self.former(id) {
+            former if former.is_empty() => carried_from(&self.parts.cluster.state(), id, wanted)
+                .map(|point| point.shape.nets.clone())
+                .unwrap_or_default(),
+            former => former,
+        };
         let has = &self.running.as_ref()?.has;
         // In the order the machine has them, the nets it started with and then
         // those plugged since, whatever order the cluster lists them in: init
