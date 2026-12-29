@@ -1,35 +1,36 @@
 {
   "call_ms": {
-    "least": 6.55,
-    "median": 7.331,
-    "most": 12.257,
+    "least": 7.468,
+    "median": 8.877,
+    "most": 13.556,
     "of": 1000,
-    "p99": 8.92
+    "p99": 11.212
   },
   "call_of_one_in_256_that_drops_every_page_ms": {
-    "least": 8.865,
-    "median": 9.529,
-    "most": 11.463,
+    "least": 10.429,
+    "median": 10.669,
+    "most": 11.078,
     "of": 3,
-    "p99": 11.463
+    "p99": 11.078
   },
   "clean": 1000,
   "held_still_ms": {
-    "least": 5.138,
-    "median": 5.897,
-    "most": 10.736,
+    "least": 5.707,
+    "median": 6.968,
+    "most": 11.522,
     "of": 1000,
-    "p99": 7.471
+    "p99": 9.035
   },
   "not_clean": [],
-  "pages_median": 4797,
+  "pages_median": 5582,
+  "root": "disk",
   "rounds": 1000,
   "until_the_machine_said_what_it_has_ms": {
-    "least": 41.041,
-    "median": 55.93,
-    "most": 116.906,
+    "least": 44.844,
+    "median": 58.585,
+    "most": 125.426,
     "of": 1000,
-    "p99": 64.671
+    "p99": 67.074
   },
   "vmm_process": "the same throughout",
   "written_mib": 4

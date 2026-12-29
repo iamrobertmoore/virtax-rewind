@@ -1,8 +1,8 @@
 {
-  "commit": "33fabb4529cd1522aca1f58a46c605288b7a98ba",
+  "commit": "71dff5da0dfd66ef9034d8d9b710831111039def",
   "built": "cargo build --release, as the repository sets it",
   "harness": "the same commit, opt-level 2",
-  "began": "2026-12-29T03:46:06+00:00",
+  "began": "2026-12-29T16:57:26+00:00",
   "machine": "Google Cloud n2-standard-8, nested virtualisation",
   "processor": "Intel(R) Xeon(R) CPU @ 2.80GHz",
   "processors": "8",
@@ -10,9 +10,9 @@
   "kernel": "7.0.0-1022-gcp",
   "system": "Ubuntu 26.04.1 LTS",
   "sha256": {
-    "/usr/local/bin/virtax-worker": "71bc34bc70dff67cfa506a01e45a934a0f07b9734db020de187cdacc8fbaf952",
-    "/usr/local/bin/virtax-vmm": "a85fb6599458a7138c70e8b517f2045b930bf180fdd8e80cc3ef0a1342733e83",
-    "/usr/local/bin/virtax-control": "ab41dba1de95065c38e14b5a2ae1d06687b0969f28e8fa900281884acce66925",
-    "/tmp/virtax_host.ko": "dc38e9086fa468028357ad15bcb0d690fb01853d9117fbab34f788b69ffea5e1"
+    "/usr/local/bin/virtax-worker": "483971b17d1eacff7aabf32eac6e32ee75a6384419cab8afb182509f9fc28f19",
+    "/usr/local/bin/virtax-vmm": "747c78c1c8b61fbc4a74db090fed3ceca065394d98e9854cbd5cfb0447106861",
+    "/usr/local/bin/virtax-control": "a93079ae1a8b9f05b041181dfe5e205445dd84486483203334080619fc909269",
+    "/tmp/virtax_host.ko": "a642053b5cdaf925f61d22eacdca2257a1e96de3cb80a0eb77f2b654d9b08564"
   }
 }

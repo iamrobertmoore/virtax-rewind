@@ -8,6 +8,10 @@ use std::path::Path;
 use anyhow::{Context as _, Result, ensure};
 use serde_json::Value;
 
+/// The rows of the curve that the README has; the file has them all.
+const PAGES: [f64; 4] = [0.0, 1_000.0, 10_000.0, 100_000.0];
+const GIB: [f64; 3] = [1.0, 4.0, 12.0];
+
 /// How many batches of checked rewinds there are.
 const BATCHES: usize = 10;
 
@@ -86,6 +90,8 @@ pub fn parts(results: &Path) -> Result<Vec<(&'static str, String)>> {
         ("by-pages", by_pages(&results)?),
         ("by-size", by_size(&results)?),
         ("by-disk", by_disk(&results)?),
+        ("by-branch", by_branch(&results)?),
+        ("search", search(&results)?),
         ("hunt", hunt(&results)?),
         ("checks", checks(&results)?),
     ])
@@ -95,13 +101,12 @@ fn headline(results: &Results) -> Result<String> {
     let one = results.read("rates-1-at-once")?;
     let stock = results.read("rates-stock")?;
     Ok(format!(
-        "**{} ms** to put a running machine back, against {} ms to make a new one from the same point ({} ms on virtax as released). \
-         With the same command run after each reset, that is **{} resets a second** against {}.\n",
+        "**{} ms** to put a running machine back. virtax as released takes {} ms to make a new one from the same point. \
+         With a command run after each reset, that is **{} resets a second** against {}.\n",
         short(number(&one, "/rewind/reset_ms/median")?),
-        short(number(&one, "/start_from_a_point/reset_ms/median")?),
         short(number(&stock, "/start_from_a_point/reset_ms/median")?),
         short(number(&one, "/rewind/per_second")?),
-        short(number(&one, "/start_from_a_point/per_second")?),
+        short(number(&stock, "/start_from_a_point/per_second")?),
     ))
 }
 
@@ -149,6 +154,9 @@ fn by_pages(results: &Results) -> Result<String> {
         "| Pages written by the command | Pages undone | Machine held still, median / slowest of 20 | Whole call, median / slowest of 20 |\n|---|---|---|---|\n",
     );
     for row in rows(&curve, "/by_pages_written_in_4_gib")? {
+        if !PAGES.contains(&number(row, "/pages_asked")?) {
+            continue;
+        }
         writeln!(
             said,
             "| {} | {} | {} ms | {} ms |",
@@ -167,6 +175,9 @@ fn by_size(results: &Results) -> Result<String> {
         "| Machine's memory | Pages undone | Rewind, median / slowest of 20 | Rewind and a first command, median | New machine and a first command, median |\n|---|---|---|---|---|\n",
     );
     for row in rows(&curve, "/by_memory_size")? {
+        if !GIB.contains(&number(row, "/gib")?) {
+            continue;
+        }
         writeln!(
             said,
             "| {} GiB | {} | {} ms | {} ms | {} ms |",
@@ -196,6 +207,63 @@ fn by_disk(results: &Results) -> Result<String> {
             median_and_slowest(row, "/call_ms")?,
         )?;
     }
+    Ok(said)
+}
+
+/// From one branch to another, by what each of the two wrote.
+fn by_branch(results: &Results) -> Result<String> {
+    let branches = results.read("branches")?;
+    let mut said = String::from(
+        "| Each branch wrote | Pages that change | Whole call, median / slowest | Switch and a first command, median | New machine and a first command, median |\n|---|---|---|---|---|\n",
+    );
+    for row in rows(&branches, "/by_what_each_branch_wrote")? {
+        let wrote = match (number(row, "/pages_each")?, number(row, "/disk_mib_each")?) {
+            (0.0, 0.0) => "next to nothing".to_owned(),
+            (pages, 0.0) => format!("{} pages of memory", thousands(pages)),
+            (_, mib) => format!("{mib} MiB of disk"),
+        };
+        writeln!(
+            said,
+            "| {wrote} | {} | {} ms | {} ms | {} ms |",
+            thousands(number(row, "/pages_changed_median")?),
+            median_and_slowest(row, "/call_ms")?,
+            short(number(row, "/until_first_exec_ms/median")?),
+            short(number(row, "/new_machine_until_first_exec_ms/median")?),
+        )?;
+    }
+    Ok(said)
+}
+
+/// The same search twice: the same steps from the same states.
+fn search(results: &Results) -> Result<String> {
+    let mut said = String::from(
+        "| Each try begins with | Until the try is done, median / p99 | Until the capture answers, median | Tries a second | The whole search |\n|---|---|---|---|---|\n",
+    );
+    let mut asked = Vec::new();
+    for (file, name) in [
+        ("search-rewind", "a rewind to its state, in one machine"),
+        ("search-fresh", "a new machine from its state"),
+    ] {
+        let search = results.read(file)?;
+        ensure!(
+            number(&search, "/states_looked_at_again_and_the_same")?
+                == number(&search, "/steps")? + 1.0,
+            "a state of the search was not looked at again"
+        );
+        asked.push(
+            ["steps", "tries_of_each_step", "seed", "keys", "root"]
+                .map(|asked| search[asked].clone()),
+        );
+        writeln!(
+            said,
+            "| {name} | {} ms | {} ms | {} | {} s |",
+            median_and_p99(&search, "/until_a_try_is_done_ms")?,
+            short(number(&search, "/until_a_capture_answers_ms/median")?),
+            short(number(&search, "/tries_per_second")?),
+            short(number(&search, "/seconds")?),
+        )?;
+    }
+    ensure!(asked[0] == asked[1], "the two searches are not the same");
     Ok(said)
 }
 
@@ -272,6 +340,29 @@ fn checks(results: &Results) -> Result<String> {
         rows(&disk, "/failed")?.is_empty(),
         "a disk was not put back"
     );
+    let tree = results.read("tree")?;
+    ensure!(rows(&tree, "/failed")?.is_empty(), "a switch went wrong");
+    writeln!(
+        said,
+        "| {} machines sent to any of {} points of one tree, each looked over after every switch | {} of {} whole, {} of them to a point of another machine; {} hibernated and woken after | `tree.json` |",
+        number(&tree, "/machines")?,
+        number(&tree, "/points")?,
+        number(&tree, "/whole")?,
+        number(&tree, "/switches")?,
+        number(&tree, "/to_another_machines_ms/of")?,
+        number(&tree, "/hibernated_and_woken_after")?,
+    )?;
+    let kills = results.read("kills")?;
+    ensure!(
+        rows(&kills, "/failed")?.is_empty(),
+        "a killed rewind left a machine half undone"
+    );
+    writeln!(
+        said,
+        "| The worker, the storage server, the monitor, or two of them, killed at a random moment of a rewind | {} of {} whole: either as it was, back at the point or started again from its disks, never a mix | `kills.json` |",
+        number(&kills, "/whole")?,
+        number(&kills, "/rounds")?,
+    )?;
     let after = results.read("after")?;
     writeln!(
         said,
@@ -297,14 +388,14 @@ fn checks(results: &Results) -> Result<String> {
         page?, register?, queue?,
     )?;
     let wrong = results.logged(
-        "translations.txt",
-        "virtax-try: wrong reads in 1000 rewinds each, by what was left undone: ",
+        "translations-1.txt",
+        "virtax-try: wrong reads in 1000 rewinds each of 1 processors, by what was left undone: ",
         "",
     )?;
     let wrong: Value = serde_json::from_str(&wrong).context("the wrong reads are no JSON")?;
     writeln!(
         said,
-        "| Reads through page tables of the time given up, in 1,000 rewinds | {}, and {} without the fix described above | `translations.txt` |",
+        "| Reads through page tables of the time given up, in 1,000 rewinds of a machine with one processor | {}, and {} without the fix described above | `translations-1.txt` |",
         number(&wrong, "/Nothing")?,
         number(&wrong, "/Translations")?,
     )?;

@@ -5,12 +5,12 @@
       "why": "no point was taken of it since it started here, or since this worker did"
     },
     {
-      "case": "AnOlderPoint",
-      "why": "its latest point is pnt_8619d3cddae060f02507, and it goes back to no other"
+      "case": "APointBegunElsewhere",
+      "why": "it cannot go to pnt_0fa71217f1ee010c4d1f: their memory did not begin as the same"
     },
     {
       "case": "TooMuchWritten",
-      "why": "it wrote 1190 MiB to its disks since, and at most 1024 are undone"
+      "why": "it wrote 1100 MiB to its disks since, and at most 1024 are undone"
     },
     {
       "case": "ADiskSince",
@@ -34,5 +34,6 @@
     }
   ],
   "of": 8,
-  "refused": 8
+  "refused": 8,
+  "root": "disk"
 }

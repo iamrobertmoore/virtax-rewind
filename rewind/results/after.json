@@ -3,5 +3,6 @@
   "forks_of_a_machine_put_back": 50,
   "hibernated_and_woken_after_a_rewind": 50,
   "rewinds_with_the_connection_open": 250,
+  "root": "disk",
   "rounds": 50
 }

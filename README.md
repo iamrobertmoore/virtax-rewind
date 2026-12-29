@@ -3,7 +3,7 @@
 ![Two terminals crash the same Redis with one command and bring it back with its 200,007 keys, over and over. After about twenty seconds new machines from the point have done it 48 times and vx machine rewind 438 times.](rewind/rewind.gif)
 
 <!-- headline -->
-**6.5 ms** to put a running machine back, against 92 ms to make a new one from the same point (72 ms on virtax as released). With the same command run after each reset, that is **35 resets a second** against 3.1.
+**7.9 ms** to put a running machine back. virtax as released takes 75 ms to make a new one from the same point. With a command run after each reset, that is **32 resets a second** against 2.9.
 <!-- /headline -->
 
 Rewind adds one verb to [virtax](https://github.com/boxd-sh/virtax): `vx machine rewind`. It takes a running machine back to its latest point, in place. With `--to` it goes to any other point of the same tree: an earlier one, one on another branch, or one that another machine took after both began from the same point. Memory, disks, processors and devices go back to what they were. The virtual machine monitor process, the name, the address and the network stay, and so does the machine's place in the cluster: you call it through the same API, CLI and SDKs, and can capture, fork or hibernate it afterwards.
@@ -12,12 +12,14 @@ A rewind undoes up to 1 GiB written to disks since the point. If something can't
 
 ```text
 $ vx point wait $(vx machine capture $agent --name ready --json | jq -r .id)
-$ vx machine exec $agent -- redis-cli flushall
+$ vx machine exec $agent -- sh -c 'redis-cli flushall; rm -rf /etc /usr/bin/*'
 OK
 $ vx machine rewind $agent
-The machine mch_0d8efad0e5132403fe2d is back at the point pnt_a36d8bd71b9c66ef4392: 1300 pages undone, held still for 5.26 ms.
+The machine mch_a0abaffadf1fde9cdd73 is back at the point pnt_31890e15f49ab8b7f605: 2227 pages undone, held still for 6.13 ms.
 $ vx machine exec $agent -- redis-cli dbsize
-200002
+(integer) 200000
+$ vx machine exec $agent -- ls /usr/bin | wc -l
+201
 ```
 
 I built it for anything that runs the same machine through many short lives: an agent that tries a step and takes it back or goes on from a better one it found earlier, a test suite that wants the same database before every test, a fuzzer that needs a clean server thousands of times.
@@ -38,19 +40,19 @@ Going to a point that isn't the latest can't be an undo, because the pages to ch
 
 Which layers a machine stands on then changes halfway through a call, and the worker can be killed at any moment of it. So it writes down where the memory is going before it asks the monitor, and a worker started in between reads that and asks the monitor which side of the change it is on.
 
-The disks take a simpler way: the storage server writes back every sector on which the two points differ. So a switch gets slower the more the disks of the two points differ. In a first measurement a switch and a first command took 48 ms, against 189 ms with a new machine from the point. With 16 MiB of disk to change they took about the same, and with more than that a new machine is the faster way.
+The disks take a simpler way: the storage server writes back every sector on which the two points differ. So a switch gets slower the more the disks of the two points differ. With 16 MiB of disk to change it takes about as long as a new machine from the point, and with more than that a new machine is the faster way ([the figures](#from-one-branch-to-another)).
 
 A machine can go to a point when its memory began from the same layer, and it has the same processors, memory size, disks and nets as the point. Anything else is refused, with the reason, and the machine runs on.
 
 ### What is new in this
 
-Going back to dirty pages only is a known idea from hypervisors built for fuzzing. What I added is doing it with virtax's own layers, disks included, on a machine that stays in its cluster. After a rewind I've captured, forked, hibernated and woken machines; I haven't tested a move to another worker.
+Going back to dirty pages only is a known idea from hypervisors built for fuzzing. What I added is doing it with virtax's own layers, disks included, on a machine that stays in its cluster, and going to another branch of its tree the same way. After a rewind I've captured, forked, hibernated and woken machines; I haven't tested a move to another worker.
 
 ## The fault that compares equal
 
 Copy pages back over a guest's page tables, and the processor still has the translations it learnt after the point. Every byte of memory and every register now equals the point, and the guest reads the wrong page.
 
-A small program finds it. It runs in the guest and maps the same addresses anew all the time, and checks that what it reads is what its own memory says is mapped. In 1,000 rewinds of a machine with one processor it read a wrong page 258 times without the fix and never with it (`forget_translations` in [`state.rs`](worker/vmm/src/vm/arch/x86_64/state.rs)). That's on Intel.
+A small program finds it. It runs in the guest and maps the same addresses anew all the time, and checks that what it reads is what its own memory says is mapped. In 1,000 rewinds of a machine with one processor it read a wrong page 211 times without the fix and never with it (`forget_translations` in [`state.rs`](worker/vmm/src/vm/arch/x86_64/state.rs)). That's on Intel.
 
 GitHub's runners show the same on other processors, in [`ci.txt`](rewind/results/ci.txt). Without the fix, machines of 1, 2 and 4 processors on an AMD EPYC 7763 and an EPYC 9V74 read a wrong page 81 to 450 times in 1,000 rewinds, and two more Intel Xeons 257 and 292 times. With it, none ever did. One early run on the EPYC 9V74 read none either way.
 
@@ -62,53 +64,82 @@ On my own server, machines of 2 and 4 processors read none, with the fix or with
 | Check | Result | File |
 |---|---|---|
 | Rewinds checked from inside the machine | 10,000 of 10,000 clean | `clean-01.json` to `clean-10.json` |
-| 60 minutes with network load, captures and forks beside it | 27,562 of 27,562 clean, the module holds what it held before; the call took 7.2 ms at the median, 51 ms at p99, 214 ms at most, and the machine was held still for 54 ms at most | `soak.json` |
+| 60 minutes with network load, captures and forks beside it | 27,397 of 27,397 clean, the module holds what it held before; the call took 8.7 ms at the median, 37 ms at p99, 275 ms at most, and the machine was held still for 132 ms at most | `soak.json` |
 | Two disks written at random, put back, and every file read from them again | 200 of 200 the same, and 20 machines started from points taken after | `disk.json` |
+| 3 machines sent to any of 10 points of one tree, each looked over after every switch | 291 of 291 whole, 195 of them to a point of another machine; 29 hibernated and woken after | `tree.json` |
+| The worker, the storage server, the monitor, or two of them, killed at a random moment of a rewind | 200 of 200 whole: either as it was, back at the point or started again from its disks, never a mix | `kills.json` |
 | A machine already put back: its open TCP connection answers, it is forked, it hibernates and wakes | 50, 50 and 50 times | `after.json` |
 | Every byte of memory, every register and every queue compared with the point | 200 of 200 by copying, 200 of 200 by dropping pages | `state-copy.txt`, `state-drop.txt` |
 | The same comparison with one page, one register or one queue left as it was on purpose | found 20 of 20, 20 of 20 and 20 of 20 | `planted.txt` |
-| Reads through page tables of the time given up, in 1,000 rewinds | 0, and 258 without the fix described above | `translations.txt` |
+| Reads through page tables of the time given up, in 1,000 rewinds of a machine with one processor | 0, and 211 without the fix described above | `translations-1.txt` |
 | Reasons to refuse, each brought about on purpose | 8 of 8 refused | `refusals.json` |
 <!-- /checks -->
 
-Each checked rewind first writes files, memory and a process into the machine, and makes sure the check sees them. After the rewind none of them may be there, 4 MiB of known contents must have the same SHA-256, the boot id must be the same, and a process that counts in its own memory must go on from its count at the point. One rewind in 256 gives pages up where the others copy them, so only a few dozen of these did. The comparison with the point below tries each way 200 times. The machine's root was in its memory in these and in the hour's run (`VIRTAX_ROOT=memory`); the disk check has it on a disk.
+Each checked rewind first writes files, memory and a process into the machine, and makes sure the check sees them. After the rewind none of them may be there, 4 MiB of known contents must have the same SHA-256, the boot id must be the same, and a process that counts in its own memory must go on from its count at the point. One rewind in 256 gives pages up where the others copy them, so only a few dozen of these did. The comparison with the point below tries each way 200 times. In these and in the hour's run the machine's root is on its disk, as virtax has it by default.
 
 Below that, [`worker/vmm/tests/rewind.rs`](worker/vmm/tests/rewind.rs) holds the machine still after a rewind and compares every byte of memory, every register and every device queue with the point. It leaves out, by name, what moves by itself (the time stamp counter, the count of how long a processor has run in MSR `0x40000010`, the clocks, one running timer count) and two fields that KVM works out by itself: the type of a segment that is marked unusable, and the processor priority in the local interrupt controller. A clock may only have run on by the time the comparison takes. To see that the check can fail, a second test leaves one thing undone on purpose, a page, a register or a place in a queue, and must find it each time.
 
 ## What it costs
 
-![Two charts. One rewind takes 8.6 ms with 8,500 pages undone and 25 ms with 108,000. A rewind and a first command take 26 ms in a machine of 1 GiB and 30 ms in one of 12 GiB; a new machine from the point and a first command take 178 ms and 400 ms.](rewind/cost.png)
+![Two charts. One rewind takes 11 ms with 7,900 pages undone and 27 ms with 106,000. A rewind and a first command take 28 ms in a machine of 1 GiB and 31 ms in one of 12 GiB; a new machine from the point and a first command take 166 ms and 403 ms.](rewind/cost.png)
 
-In all but the disk table the machine keeps its root in memory (`VIRTAX_ROOT=memory`), so what a command writes under `/` isn't on a disk. With the root on its disk, as virtax has it by default, a rewind also undoes those writes: the disk table has what that adds.
+The machine's root is on its disk, as virtax has it by default, so a rewind undoes those writes too. With `VIRTAX_ROOT=memory` a rewind took 6.6 ms in place of 7.9 ([`rates-1-at-once-memory.json`](rewind/results/rates-1-at-once-memory.json)).
 
 Every reset below is followed by the same work, a command that writes 4 MiB. The two ways take turns of two seconds on the same server, and the machines of one way are paused while the other has its turn. "Four at a time" is four machines at once. A reset ends when the call returns; the time with the work is what a caller waits until its command is done.
 
 <!-- rates -->
 | | Reset, median / p99 | Reset and work, median / p99 | Resets a second |
 |---|---|---|---|
-| Rewind, one at a time | 6.5 / 8.7 ms | 28 / 33 ms | 35 |
-| New machine from the point, one at a time | 92 / 113 ms | 213 / 238 ms | 3.1 |
-| New machine, one at a time, not counting its removal | | | 4.7 |
-| Rewind, four at a time | 12 / 19 ms | 48 / 71 ms | 81 |
-| New machine from the point, four at a time | 149 / 297 ms | 330 / 479 ms | 7.0 |
-| New machine, four at a time, not counting its removal | | | 12 |
-| New machine, one at a time, on virtax v0.1.25 as released | 72 / 89 ms | 208 / 232 ms | 3.0 |
+| Rewind, one at a time | 7.9 / 10.0 ms | 31 / 37 ms | 32 |
+| New machine from the point, one at a time | 75 / 96 ms | 207 / 227 ms | 3.0 |
+| New machine, one at a time, not counting its removal | | | 4.8 |
+| Rewind, four at a time | 14 / 20 ms | 50 / 69 ms | 78 |
+| New machine from the point, four at a time | 152 / 257 ms | 351 / 468 ms | 6.7 |
+| New machine, four at a time, not counting its removal | | | 11 |
+| New machine, one at a time, on virtax v0.1.25 as released | 75 / 97 ms | 211 / 235 ms | 2.9 |
 <!-- /rates -->
 
 Removing a used machine takes time too, so the table has the rate without it as well. If you start new machines ahead of time you don't wait for them, but each still costs that much work, and the rows for four at a time show what the server can do.
 
-The cost follows what the machine wrote. In a machine of 4 GiB, after it wrote 0 to 100,000 pages of a file in memory:
+### From one branch to another
+
+Two points are taken on branches that began at the same point, and the machine goes back and forth between them. A new machine from the point is timed beside it:
+
+<!-- by-branch -->
+| Each branch wrote | Pages that change | Whole call, median / slowest | Switch and a first command, median | New machine and a first command, median |
+|---|---|---|---|---|
+| next to nothing | 3,625 | 23 / 28 ms | 47 ms | 189 ms |
+| 1,000 pages of memory | 4,729 | 22 / 29 ms | 45 ms | 200 ms |
+| 10,000 pages of memory | 13,744 | 32 / 38 ms | 54 ms | 200 ms |
+| 50,000 pages of memory | 55,670 | 73 / 80 ms | 96 ms | 203 ms |
+| 1 MiB of disk | 4,481 | 26 / 33 ms | 49 ms | 192 ms |
+| 16 MiB of disk | 4,091 | 160 / 380 ms | 178 ms | 186 ms |
+| 64 MiB of disk | 5,252 | 598 / 1,659 ms | 679 ms | 189 ms |
+| 256 MiB of disk | 6,373 | 4,394 / 7,615 ms | 4,574 ms | 206 ms |
+<!-- /by-branch -->
+
+With 50,000 pages of memory to change, a switch still takes less than half the time. With 16 MiB of disk the two are level, and with 64 MiB the new machine is well ahead.
+
+`rewind-bench search` puts that to use, as an agent would that tries things and goes on from the best. It has a Redis with 200,007 keys. Each of 30 steps picks a state found earlier, tries eight changes from it and keeps the one that scores best as a point (the scores are drawn, the same ones both ways). At the end it goes to every state it kept and checks that it's still the same:
+
+<!-- search -->
+| Each try begins with | Until the try is done, median / p99 | Until the capture answers, median | Tries a second | The whole search |
+|---|---|---|---|---|
+| a rewind to its state, in one machine | 51 / 304 ms | 5.7 ms | 10 | 23 s |
+| a new machine from its state | 247 / 479 ms | 4.6 ms | 3.8 | 62 s |
+<!-- /search -->
+
+### By what was written, and by size
+
+The cost of a rewind follows what the machine wrote. In a machine of 4 GiB, after it wrote 0 to 100,000 pages of a file in memory:
 
 <!-- by-pages -->
 | Pages written by the command | Pages undone | Machine held still, median / slowest of 20 | Whole call, median / slowest of 20 |
 |---|---|---|---|
-| 0 | 8,514 | 7.2 / 7.7 ms | 8.6 / 19 ms |
-| 100 | 8,521 | 7.2 / 7.6 ms | 8.6 / 9.0 ms |
-| 1,000 | 9,368 | 8.0 / 8.6 ms | 9.5 / 9.9 ms |
-| 5,000 | 12,136 | 10 / 11 ms | 12 / 13 ms |
-| 10,000 | 16,721 | 11 / 12 ms | 12 / 14 ms |
-| 50,000 | 57,402 | 15 / 16 ms | 16 / 18 ms |
-| 100,000 | 108,372 | 24 / 28 ms | 25 / 30 ms |
+| 0 | 7,907 | 8.8 / 9.5 ms | 11 / 11 ms |
+| 1,000 | 8,426 | 8.5 / 9.5 ms | 10 / 11 ms |
+| 10,000 | 13,811 | 11 / 13 ms | 13 / 15 ms |
+| 100,000 | 105,733 | 25 / 26 ms | 27 / 28 ms |
 <!-- /by-pages -->
 
 More pages are undone than the command wrote, for two reasons. The system in the machine writes too. And pages that were copied back stay in the top layer, so they're copied again until a rewind gives them up; that's most of the first row. A point taken in between holds those pages as well.
@@ -118,25 +149,26 @@ A disk costs more, because what was there is read from the layers below and writ
 <!-- by-disk -->
 | Written to a disk since the point | Whole call, median / slowest of 10 |
 |---|---|
-| 0 MiB | 8.3 / 14 ms |
-| 1 MiB | 9.3 / 9.9 ms |
-| 16 MiB | 24 / 83 ms |
-| 64 MiB | 147 / 681 ms |
-| 256 MiB | 2,497 / 3,436 ms |
+| 0 MiB | 8.7 / 14 ms |
+| 1 MiB | 10 / 12 ms |
+| 16 MiB | 27 / 32 ms |
+| 32 MiB | 39 / 75 ms |
+| 64 MiB | 69 / 364 ms |
+| 256 MiB | 1,828 / 2,494 ms |
+| 512 MiB | 5,445 / 6,311 ms |
+| 1000 MiB | 10,924 / 12,354 ms |
 <!-- /by-disk -->
 
-Large writes wait for virtax's storage server to move its log to the pool, as a guest's own writes do. These times vary a lot from run to run. At 64 MiB a rewind took longer than the 92 ms a new machine from the point does, so somewhere between 16 and 64 MiB that becomes the faster way back. I haven't timed more than 256 MiB.
+Large writes wait for virtax's storage server to move its log to the pool, as a guest's own writes do. These times vary a lot from run to run. At 64 MiB a rewind takes about as long as a new machine from the point does. With more than that a new machine is the faster way back, and near the limit of 1 GiB a rewind takes eleven seconds.
 
 The machine's size matters far less. With 1,000 pages written, in machines that hold data in three eighths of their memory:
 
 <!-- by-size -->
 | Machine's memory | Pages undone | Rewind, median / slowest of 20 | Rewind and a first command, median | New machine and a first command, median |
 |---|---|---|---|---|
-| 1 GiB | 5,155 | 6.8 / 7.5 ms | 26 ms | 178 ms |
-| 2 GiB | 7,485 | 8.4 / 9.1 ms | 28 ms | 188 ms |
-| 4 GiB | 9,197 | 8.6 / 9.4 ms | 27 ms | 242 ms |
-| 8 GiB | 8,230 | 11 / 14 ms | 30 ms | 318 ms |
-| 12 GiB | 9,653 | 11 / 13 ms | 30 ms | 400 ms |
+| 1 GiB | 5,762 | 8.7 / 9.4 ms | 28 ms | 166 ms |
+| 4 GiB | 7,497 | 9.8 / 11 ms | 28 ms | 234 ms |
+| 12 GiB | 15,852 | 14 / 15 ms | 31 ms | 403 ms |
 <!-- /by-size -->
 
 Measured on one Google Cloud `n2-standard-8` (8 vCPUs, 32 GB, nested virtualisation), so expect other figures on bare metal. [`environment.json`](rewind/results/environment.json) has the processor, the kernel, the commit and the hashes of what ran. These tables are written from [`rewind/results`](rewind/results) by `rewind-bench summary`, and a test fails if the two disagree.
@@ -149,13 +181,13 @@ A command started with `vx machine exec` after the point is undone too, and `vx`
 
 ## Finding a crash with it
 
-`rewind-bench hunt` loads Redis with 200,000 keys, takes a point, and sends it random commands, each case from the same loaded memory (its root is in memory too). I ran it on Redis 7.0.9, which has a crash that's already known and fixed ([CVE-2023-28425](https://nvd.nist.gov/vuln/detail/CVE-2023-28425)), to have something to find. Both runs count seeds up from 1. After the crash it cuts the 24 commands of that case down by playing them again, each time from the same memory:
+`rewind-bench hunt` loads Redis with 200,007 keys (200,000 alike, and seven of other kinds), takes a point, and sends it random commands, each case from the same loaded memory. I ran it on Redis 7.0.9, which has a crash that's already known and fixed ([CVE-2023-28425](https://nvd.nist.gov/vuln/detail/CVE-2023-28425)), to have something to find. Both runs count seeds up from 1. After the crash it cuts the 24 commands of that case down by playing them again, each time from the same memory:
 
 <!-- hunt -->
 | Each case starts from the loaded server by | Cases a second | First crash | Cut down to |
 |---|---|---|---|
-| a rewind | 41 | case 184, after 4.5 s | `MSETNX new -1 new -1 new 7` |
-| a new machine | 3.4 | case 184, after 55 s | `MSETNX new -1 new -1 new 7` |
+| a rewind | 64 | case 184, after 2.9 s | `MSETNX new -1 new -1 new 7` |
+| a new machine | 3.6 | case 184, after 51 s | `MSETNX new -1 new -1 new 7` |
 <!-- /hunt -->
 
 ## Try it
@@ -193,15 +225,18 @@ rewind-bench curve --out curve.json
 rewind-bench clean --rounds 1000 --out clean-01.json
 rewind-bench refusals --out refusals.json
 rewind-bench disk --out disk.json
+rewind-bench tree --out tree.json
+rewind-bench kills --out kills.json
+rewind-bench search --reset rewind --out search-rewind.json
 rewind-bench hunt --seed 1 --reset rewind --out hunt-rewind.json
 ```
 
 ## Limits
 
 - Only points of the same tree, on the worker that has their memory, and with at most 62 layers under them. If the machine or its worker process is restarted, take a new point first.
-- Every point keeps what was written to the machine's disks before it, for as long as that machine lives, also after the point is removed. That's how virtax keeps disks. A machine that takes hundreds of points fills the pool, so a long search needs a new machine now and then.
+- Every point keeps what was written to the machine's disks before it, for as long as that machine lives, also after the point is removed. That's how virtax keeps disks. A machine that takes hundreds of points fills the pool, and then its writes wait for room. A long search needs a new machine now and then.
 - At most 1 GiB written to disks since the point. More is refused.
-- If the host loses power halfway through undoing the disks, or the worker and the machine's monitor are both killed then, the disks hold a mix of then and now. Start a new machine from the point.
+- If the host loses power halfway through undoing the disks, or the worker and the machine's monitor are both killed then, the disks can hold a mix of then and now. The kill test killed both in 40 of its rounds, at random moments with 48 MiB to undo, and never got one, but nothing rules it out. If it happens, start a new machine from the point.
 - A machine that got a disk, a net, processors or memory since the point is refused.
 - `VIRTAX_ROOT=memory` keeps files under `/` in the machine's memory and off its disk, which makes undoing them faster. It holds at most half of that memory, and the files are gone when the machine stops.
 - x86-64 only. On Arm the call answers that it can't. My server has Intel processors; on AMD I've only run `rewind/try-state`, on GitHub's runners.

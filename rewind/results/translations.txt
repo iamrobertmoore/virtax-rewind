@@ -1,4 +1,0 @@
-no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000
-virtax-try: wrong reads in 1000 rewinds each, by what was left undone: {"Nothing": 0, "Translations": 258}
-test no_processor_reads_through_page_tables_of_the_time_given_up ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 21.63s

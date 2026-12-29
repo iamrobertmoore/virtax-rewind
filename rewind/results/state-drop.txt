@@ -1,18 +1,218 @@
 a_machine_put_back_in_place_is_what_it_was VIRTAX_TRY_ROUNDS=200 VIRTAX_TRY_REVERT=drop
+virtax-try: round 0: 5974 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 1: 6325 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 2: 6344 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 3: 6342 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 4: 6323 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 5: 6347 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 6: 6356 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 7: 6370 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 8: 6324 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 9: 6353 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 10: 6360 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 11: 6370 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 12: 6373 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 13: 6390 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 14: 6307 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 15: 6332 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 16: 6329 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 17: 6343 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 18: 6351 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 19: 6316 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 20: 6358 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 21: 6323 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 22: 6341 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 23: 6318 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 24: 6362 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 25: 6369 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 26: 6353 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 27: 6326 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 28: 6366 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 29: 6345 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 30: 6360 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 31: 6376 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 32: 6335 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 33: 6304 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 34: 6349 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 35: 6347 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 36: 6319 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 37: 6357 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 38: 6340 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 39: 6320 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 40: 6340 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 41: 6350 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 42: 6313 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 43: 6351 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 44: 6362 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 45: 6319 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 46: 6334 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 47: 6318 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 48: 6363 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 49: 6336 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 50: 6363 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 51: 6370 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 52: 6320 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 53: 6343 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 54: 6323 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 55: 6341 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 56: 6333 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 57: 6319 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 58: 6349 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 59: 6357 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 60: 6317 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 61: 6359 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 62: 6335 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 63: 6374 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 64: 6356 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 65: 6360 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 66: 6312 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
 test a_machine_put_back_in_place_is_what_it_was has been running for over 60 seconds
-virtax-try: = pause: median 622 us, p99 904 us, least 119, most 1163 (200 of them)
-virtax-try: = resume: median 722 us, p99 949 us, least 583, most 1141 (200 of them)
-virtax-try: = whole: median 6489 us, p99 7200 us, least 5504, most 7656 (200 of them)
-virtax-try: balloon: median 65 us, p99 179 us, least 0, most 184 (200 of them)
-virtax-try: chips: median 17 us, p99 33 us, least 13, most 117 (200 of them)
-virtax-try: devices: median 46 us, p99 67 us, least 38, most 74 (200 of them)
-virtax-try: eth0: median 167 us, p99 340 us, least 0, most 436 (200 of them)
-virtax-try: memory: median 4371 us, p99 4846 us, least 3431, most 4861 (200 of them)
-virtax-try: processors: median 497 us, p99 607 us, least 444, most 648 (200 of them)
-virtax-try: quiesce: median 433 us, p99 630 us, least 114, most 686 (200 of them)
-virtax-try: root: median 246 us, p99 451 us, least 0, most 489 (200 of them)
-virtax-try: vsock: median 0 us, p99 1 us, least 0, most 1 (200 of them)
-virtax-try: pages given up (not us): median 6318 us, p99 6570 us, least 5992, most 6574 (200 of them)
+virtax-try: round 67: 6353 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 68: 6359 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 69: 6320 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 70: 6314 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 71: 6311 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 72: 6346 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 73: 6317 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 74: 6359 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 75: 6386 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 76: 6325 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 77: 6344 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 78: 6359 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 79: 6343 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 80: 6307 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 81: 6332 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 82: 6359 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 83: 6342 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 84: 6340 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 85: 6605 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 86: 6346 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 87: 6307 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 88: 6346 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 89: 6359 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 90: 6322 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 91: 6381 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 92: 6369 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 93: 6317 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 94: 6381 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 95: 6343 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 96: 6329 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 97: 6360 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 98: 6363 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 99: 6337 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 100: 6327 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 101: 6331 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 102: 6345 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 103: 6364 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 104: 6325 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 105: 6333 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 106: 6321 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 107: 6358 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 108: 6608 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 109: 6566 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 110: 6368 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 111: 6360 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 112: 6379 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 113: 6369 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 114: 6361 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 115: 6355 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 116: 6298 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 117: 6312 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 118: 6364 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 119: 6331 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 120: 6312 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 121: 6357 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 122: 6308 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 123: 6361 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 124: 6370 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 125: 6363 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 126: 6344 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 127: 6374 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 128: 6577 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 129: 6366 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 130: 6357 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 131: 6346 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 132: 6336 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 133: 6357 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 134: 6328 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 135: 6613 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 136: 6358 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 137: 6356 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 138: 6359 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 139: 6322 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 140: 6363 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 141: 6613 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 142: 6315 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 143: 6338 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 144: 6359 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 145: 6353 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 146: 6362 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 147: 6318 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 148: 6321 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 149: 6342 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 150: 6360 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 151: 6340 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 152: 6343 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 153: 6358 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 154: 6396 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 155: 6323 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 156: 6361 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 157: 6366 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 158: 6343 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 159: 6330 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 160: 6357 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 161: 6319 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 162: 6353 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 163: 6344 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 164: 6318 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 165: 6359 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 166: 6333 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 167: 6349 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 168: 6320 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 169: 6356 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 170: 6303 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 171: 6333 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 172: 6348 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 173: 6358 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 174: 6334 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 175: 6353 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 176: 6312 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 177: 6348 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 178: 6337 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 179: 6352 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 180: 6357 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 181: 6357 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 182: 6396 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 183: 6320 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 184: 6333 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 185: 6349 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 186: 6306 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 187: 6367 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 188: 6382 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 189: 6314 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 190: 6315 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 191: 6326 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 192: 6324 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 193: 6599 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 194: 6353 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 195: 6359 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 196: 6355 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 197: 6347 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 198: 6357 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: round 199: 6305 pages undone, then all 262144 compared: 0 differ; registers, clocks, queues: 0 differ
+virtax-try: = pause: median 576 us, p99 864 us, least 124, most 1136 (200 of them)
+virtax-try: = resume: median 761 us, p99 939 us, least 640, most 1023 (200 of them)
+virtax-try: = whole: median 6497 us, p99 7165 us, least 5618, most 7466 (200 of them)
+virtax-try: balloon: median 75 us, p99 205 us, least 0, most 227 (200 of them)
+virtax-try: chips: median 18 us, p99 36 us, least 14, most 106 (200 of them)
+virtax-try: devices: median 50 us, p99 74 us, least 40, most 122 (200 of them)
+virtax-try: eth0: median 176 us, p99 341 us, least 0, most 445 (200 of them)
+virtax-try: memory: median 4264 us, p99 4823 us, least 3610, most 4897 (200 of them)
+virtax-try: processors: median 507 us, p99 637 us, least 456, most 670 (200 of them)
+virtax-try: quiesce: median 467 us, p99 687 us, least 125, most 774 (200 of them)
+virtax-try: root: median 295 us, p99 493 us, least 0, most 578 (200 of them)
+virtax-try: vsock: median 0 us, p99 1 us, least 0, most 13 (200 of them)
+virtax-try: pages given up (not us): median 6347 us, p99 6608 us, least 5974, most 6613 (200 of them)
 virtax-try: 200 of 200 restores clean
 test a_machine_put_back_in_place_is_what_it_was ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 171.94s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 171.17s

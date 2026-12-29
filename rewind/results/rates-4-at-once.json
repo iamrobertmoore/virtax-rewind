@@ -1,46 +1,47 @@
 {
   "at_once": 4,
   "rewind": {
-    "per_second": 80.5711558003164,
+    "per_second": 78.2311447886068,
     "reset_and_work_ms": {
-      "least": 25.58,
-      "median": 48.381,
-      "most": 183.726,
-      "of": 4269,
-      "p99": 71.039
+      "least": 32.058,
+      "median": 50.023,
+      "most": 186.121,
+      "of": 3995,
+      "p99": 69.194
     },
     "reset_ms": {
-      "least": 7.443,
-      "median": 12.33,
-      "most": 27.015,
-      "of": 4269,
-      "p99": 19.227
+      "least": 8.631,
+      "median": 14.079,
+      "most": 25.96,
+      "of": 3995,
+      "p99": 20.068
     }
   },
+  "root": "disk",
   "seconds_each": 60,
   "start_from_a_point": {
-    "per_second": 7.033587789279433,
-    "per_second_were_removal_free": 11.725813910825117,
+    "per_second": 6.655835664226909,
+    "per_second_were_removal_free": 11.135278876258619,
     "reset_and_work_ms": {
-      "least": 237.767,
-      "median": 330.221,
-      "most": 508.818,
-      "of": 429,
-      "p99": 478.649
+      "least": 258.984,
+      "median": 351.228,
+      "most": 478.759,
+      "of": 400,
+      "p99": 468.181
     },
     "reset_ms": {
-      "least": 66.047,
-      "median": 148.869,
-      "most": 313.417,
-      "of": 429,
-      "p99": 296.661
+      "least": 63.598,
+      "median": 152.31,
+      "most": 280.455,
+      "of": 400,
+      "p99": 256.892
     },
     "reset_work_and_removal_ms": {
-      "least": 382.214,
-      "median": 528.938,
-      "most": 812.443,
-      "of": 429,
-      "p99": 728.421
+      "least": 425.362,
+      "median": 562.795,
+      "most": 743.548,
+      "of": 400,
+      "p99": 726.352
     }
   },
   "work": {

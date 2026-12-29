@@ -1,0 +1,65 @@
+{
+  "alone_ms": {
+    "rewind": {
+      "least": 57.466,
+      "median": 60.232,
+      "most": 123.912,
+      "of": 10,
+      "p99": 123.912
+    },
+    "switch": {
+      "least": 272.499,
+      "median": 420.667,
+      "most": 641.676,
+      "of": 10,
+      "p99": 641.676
+    }
+  },
+  "came_to": {
+    "storage server": {
+      "put back": 15,
+      "ran on as it was": 5
+    },
+    "storage server in a switch": {
+      "put back": 18,
+      "ran on as it was": 2
+    },
+    "vmm": {
+      "started again from its disk as it was": 7,
+      "started again from the point's disk": 13
+    },
+    "vmm in a switch": {
+      "started again from its disk as it was": 1,
+      "started again from the point's disk": 19
+    },
+    "worker": {
+      "put back": 18,
+      "ran on as it was": 2
+    },
+    "worker and storage server": {
+      "put back": 16,
+      "ran on as it was": 4
+    },
+    "worker and storage server in a switch": {
+      "put back": 20
+    },
+    "worker and vmm": {
+      "started again from its disk as it was": 2,
+      "started again from the point's disk": 18
+    },
+    "worker and vmm in a switch": {
+      "started again from its disk as it was": 1,
+      "started again from the point's disk": 19
+    },
+    "worker in a switch": {
+      "put back": 19,
+      "ran on as it was": 1
+    }
+  },
+  "disk_mib": 48,
+  "failed": [],
+  "memory_mib": 16,
+  "root": "disk",
+  "rounds": 200,
+  "whole": 200
+}
