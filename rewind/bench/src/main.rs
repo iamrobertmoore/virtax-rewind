@@ -142,11 +142,14 @@ enum Bench {
         #[arg(long)]
         out: Option<std::path::PathBuf>,
     },
-    /// A search through the states of a loaded Redis: every step begins from a
-    /// state found earlier, and is kept as a point.
+    /// A search through the states of a loaded Redis: every step tries
+    /// changes from a state found earlier, and keeps the best as a point.
     Search {
-        #[arg(long, default_value_t = 60)]
+        #[arg(long, default_value_t = 30)]
         steps: usize,
+        /// How many changes each step tries from its state; the best is kept.
+        #[arg(long, default_value_t = 8)]
+        tries: usize,
         #[arg(long, value_enum, default_value_t = Reset::Rewind)]
         reset: Reset,
         #[arg(long, default_value_t = 200_000)]
@@ -300,11 +303,15 @@ async fn main() -> Result<()> {
         }
         Bench::Search {
             steps,
+            tries,
             reset,
             keys,
             seed,
             out,
-        } => (search::search(&bed, steps, reset, keys, seed).await, out),
+        } => (
+            search::search(&bed, (steps, tries), reset, keys, seed).await,
+            out,
+        ),
         Bench::Hunt {
             seconds,
             reset,

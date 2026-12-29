@@ -1,6 +1,7 @@
-//! A search through the states of a loaded server: each step begins from a
-//! state found earlier, changes it and keeps what came of it as a point. One
-//! machine that goes from state to state, or a new machine for each step.
+//! A search through the states of a loaded server: each step takes a state
+//! found earlier, tries some changes from it, and keeps the one that scores
+//! best as a point. One machine that goes from state to state, or a new
+//! machine for each try. The scores are drawn, the same ones both ways.
 
 use std::time::Instant;
 
@@ -22,21 +23,25 @@ struct State {
     begun: usize,
 }
 
-/// Takes a step and says what the server lists after it.
-async fn step(machine: &MachineHandle, name: usize) -> Result<String> {
+/// Makes a change and says what the server lists after it.
+async fn tried(machine: &MachineHandle, name: &str) -> Result<String> {
     let line = format!("redis-cli rpush path {name} >/dev/null && redis-cli lrange path 0 -1");
     ran(machine, &line).await
 }
 
+/// A point of the machine as it is, not saved yet: it runs on meanwhile.
 async fn kept(machine: &MachineHandle) -> Result<PointId> {
-    Ok(machine.capture().name("rewind-bench").wait().await?.id)
+    Ok(machine.capture().name("rewind-bench").await?.id)
 }
 
+/// Neither way waits for a point to be saved but where a try begins from it.
+/// A new machine is removed beside the tries after it, once its point is saved.
+///
 /// `steps` steps, each from a state drawn by the seed. The bed's machine
 /// holds the loaded server.
 pub async fn search(
     bed: &Bed,
-    steps: usize,
+    (steps, tries): (usize, usize),
     reset: Reset,
     keys: usize,
     seed: u64,
@@ -48,42 +53,66 @@ pub async fn search(
         path: String::new(),
         begun: 0,
     }];
+    bed.client.point(&states[0].point).ready().await?;
     let mut draw = Draw::new(seed);
-    let (mut reached, mut captures, mut whole) = (Times::new(), Times::new(), Times::new());
+    let mut going = tokio::task::JoinSet::new();
+    let (mut reached, mut captures) = (Times::new(), Times::new());
+    // Points of what scored best for a while.
+    let mut passed = Vec::new();
     let begun = Instant::now();
-    for name in 1..=steps {
+    for step in 1..=steps {
         let open: Vec<usize> = (0..states.len())
             .filter(|at| states[*at].begun < FROM_EACH)
             .collect();
         let from = open[(draw.next() % open.len() as u64) as usize];
-        let at = Instant::now();
-        let on = match reset {
-            Reset::Rewind => {
-                machine.rewind().to(&states[from].point).await?;
-                machine.clone()
+        let mut best: Option<(u64, State)> = None;
+        for of_step in 0..tries {
+            let name = format!("{step}.{of_step}");
+            let at = Instant::now();
+            bed.client.point(&states[from].point).ready().await?;
+            let on = match reset {
+                Reset::Rewind => {
+                    machine.rewind().to(&states[from].point).await?;
+                    machine.clone()
+                }
+                Reset::Fresh => bed.fresh(&states[from].point).await?,
+            };
+            let path = tried(&on, &name).await?;
+            reached.took(at.elapsed());
+            let right = format!("{}{name}\n", states[from].path);
+            ensure!(path == right, "{name} is at {path:?}, not at {right:?}");
+            let score = draw.next();
+            let mut point = None;
+            if best.as_ref().is_none_or(|(most, _)| score > *most) {
+                let taken = Instant::now();
+                let kept = kept(&on).await?;
+                captures.took(taken.elapsed());
+                point = Some(kept.clone());
+                let state = State {
+                    point: kept,
+                    path,
+                    begun: 0,
+                };
+                passed.extend(best.replace((score, state)).map(|(_, state)| state.point));
             }
-            Reset::Fresh => bed.fresh(&states[from].point).await?,
-        };
-        let path = step(&on, name).await?;
-        reached.took(at.elapsed());
-        let taken = Instant::now();
-        let point = kept(&on).await?;
-        captures.took(taken.elapsed());
-        if matches!(reset, Reset::Fresh) {
-            bed::gone(&on).await?;
+            if matches!(reset, Reset::Fresh) {
+                let client = bed.client.clone();
+                going.spawn(async move {
+                    if let Some(point) = point {
+                        client.point(&point).ready().await?;
+                    }
+                    bed::gone(&on).await
+                });
+            }
         }
-        whole.took(at.elapsed());
-        let right = format!("{}{name}\n", states[from].path);
-        ensure!(
-            path == right,
-            "step {name} is at {path:?}, not at {right:?}"
-        );
         states[from].begun += 1;
-        states.push(State {
-            point,
-            path,
-            begun: 0,
-        });
+        states.extend(best.map(|(_, state)| state));
+    }
+    while let Some(gone) = going.join_next().await {
+        gone??;
+    }
+    for state in &states {
+        bed.client.point(&state.point).ready().await?;
     }
     let seconds = begun.elapsed().as_secs_f64();
     // Each state is still what it was when it was kept.
@@ -109,19 +138,20 @@ pub async fn search(
             bed::gone(&on).await?;
         }
     }
-    for state in &states {
-        bed.client.point(&state.point).remove().await?;
+    for point in passed.iter().chain(states.iter().map(|state| &state.point)) {
+        bed.client.point(point).ready().await?;
+        bed.client.point(point).remove().await?;
     }
     Ok(serde_json::json!({
         "root": bed::Root::asked()?.said(),
         "steps": steps,
+        "tries_of_each_step": tries,
         "seed": seed,
         "keys": keys,
         "seconds": (seconds * 10.0).round() / 10.0,
-        "steps_per_second": (steps as f64 / seconds * 100.0).round() / 100.0,
-        "until_the_step_is_done_ms": reached.said(),
-        "capture_ms": captures.said(),
-        "whole_step_ms": whole.said(),
+        "tries_per_second": ((steps * tries) as f64 / seconds * 100.0).round() / 100.0,
+        "until_a_try_is_done_ms": reached.said(),
+        "until_a_capture_answers_ms": captures.said(),
         "states_looked_at_again_and_the_same": same,
     }))
 }
