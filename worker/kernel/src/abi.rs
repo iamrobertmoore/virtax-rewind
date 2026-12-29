@@ -263,7 +263,10 @@ pub struct Rebase {
     pub new: Name,
     pub depth: u32,
     pub failure: u32,
-    pub unmapped: u64,
+    pub dropped: u64,
+    pub copied: u64,
+    pub mode: u32,
+    pub reserved: u32,
     pub missing: Name,
     pub over: [Name; MOST_LAYERS],
 }

@@ -61,6 +61,10 @@ static long virtax_memory_rebase_region(struct file *file, unsigned long argumen
 	rebase = memdup_user((void __user *)argument, sizeof(*rebase));
 	if (IS_ERR(rebase))
 		return PTR_ERR(rebase);
+	if (rebase->mode > VIRTAX_REVERT_COPY || rebase->reserved) {
+		kfree(rebase);
+		return -EINVAL;
+	}
 	result = virtax_rebase(virtax_taken_memory(file), rebase);
 	if (!result && copy_to_user((void __user *)argument, rebase, sizeof(*rebase)))
 		result = -EFAULT;

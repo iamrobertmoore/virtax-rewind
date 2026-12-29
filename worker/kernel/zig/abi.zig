@@ -233,7 +233,10 @@ pub const Rebase = extern struct {
     new: Name,
     depth: u32,
     failure: Failure,
-    unmapped: u64,
+    dropped: u64,
+    copied: u64,
+    mode: u32,
+    reserved: u32,
     missing: Name,
     over: [most_layers]Name,
 };

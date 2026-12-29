@@ -78,9 +78,12 @@ struct virtax_revert {
  * Gives the region of the taken memory whose own layer is `own` other layers
  * to stand on, the `depth` first of `over` from the lowest up, and an empty
  * own layer named `new_own`. It stays the same region, mapped where it was:
- * the pages of the layers that differ are unmapped, and counted. When it
- * fails nothing is changed, and `missing` names the layer it failed for. The
- * caller has stopped whatever writes the memory.
+ * the pages of the layers that differ are unmapped, and counted in `dropped`.
+ * With the mode VIRTAX_REVERT_COPY the own layer stays, under its new name:
+ * its pages get what the new layers have, where they are mapped, and are
+ * counted in `copied`. When it fails nothing is changed, and `missing` names
+ * the layer it failed for; but for `frozen_since`, as at a revert. The caller
+ * has stopped whatever writes the memory.
  */
 #define VIRTAX_MOST_LAYERS 64
 
@@ -89,7 +92,10 @@ struct virtax_rebase {
 	char new_own[VIRTAX_NAME_SIZE];
 	u32 depth;
 	u32 failure;
-	u64 unmapped;
+	u64 dropped;
+	u64 copied;
+	u32 mode;
+	u32 reserved;
 	char missing[VIRTAX_NAME_SIZE];
 	char over[VIRTAX_MOST_LAYERS][VIRTAX_NAME_SIZE];
 };

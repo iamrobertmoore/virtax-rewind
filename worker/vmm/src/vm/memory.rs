@@ -6,7 +6,9 @@ use anyhow::Context;
 use kvm_bindings::kvm_userspace_memory_region;
 use kvm_ioctls::VmFd;
 use vhost::VhostUserMemoryRegionInfo;
-use virtax_host_module::{Memory, MemoryLayerName, MemoryName, Revert, RevertFailure, Reverted};
+use virtax_host_module::{
+    Memory, MemoryLayerName, MemoryName, RebaseFailure, Revert, RevertFailure, Reverted,
+};
 use vm_memory::mmap::MmapRegion;
 use vm_memory::{
     FileOffset, GuestAddress, GuestMemoryBackend, GuestMemoryMmap, GuestMemoryRegion,
@@ -120,8 +122,9 @@ impl Giver {
     }
 
     /// Puts the memory on the layers `onto` names, one for each region: how
-    /// many pages were given up, which are those that differ.
-    pub fn rebase(&self, onto: &[Onto]) -> Result<Reverted, NotUndone> {
+    /// many pages were given up and how many copied over, which are together
+    /// those that differ.
+    pub fn rebase(&self, onto: &[Onto], revert: Revert) -> Result<Reverted, NotUndone> {
         self.rewinds().map_err(NotUndone::Unchanged)?;
         let Self::Release(memory) = self else {
             return Ok(Reverted::default());
@@ -132,12 +135,18 @@ impl Giver {
                 0 => NotUndone::Unchanged(why),
                 _ => NotUndone::InPart(why),
             };
-            all.dropped += memory
-                .rebase(&region.own, &region.over, &region.new)
+            let undone = memory
+                .rebase(&region.own, &region.over, &region.new, revert)
                 .context("the host module cannot put the machine's memory on other layers")
                 .map_err(&refused)?
-                .context("its memory cannot be put on those layers")
-                .map_err(&refused)?;
+                .map_err(|not| match not {
+                    not @ RebaseFailure::FrozenSince(_) => NotUndone::InPart(not.into()),
+                    not => refused(
+                        anyhow::Error::new(not).context("its memory cannot be put on those layers"),
+                    ),
+                })?;
+            all.dropped += undone.dropped;
+            all.copied += undone.copied;
         }
         Ok(all)
     }

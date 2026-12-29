@@ -2065,8 +2065,13 @@ impl Vm {
 
     /// As [`Self::rewind`], to a state whose memory is on other layers than
     /// this machine's is, as another machine's may be: `onto` says which.
-    pub fn rewind_onto(&self, state: &saved::State, onto: &[Onto]) -> Result<Rewound, NotRewound> {
-        self.goes_to(state, || self.giver.rebase(onto))
+    pub fn rewind_onto(
+        &self,
+        state: &saved::State,
+        onto: &[Onto],
+        revert: Revert,
+    ) -> Result<Rewound, NotRewound> {
+        self.goes_to(state, || self.giver.rebase(onto, revert))
     }
 
     fn goes_to(

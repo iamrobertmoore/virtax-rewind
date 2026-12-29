@@ -261,7 +261,8 @@ message RewindRequest {
     string own = 1;
     // The layers of the state, from the lowest up.
     repeated string over = 2;
-    // The empty layer that is its own from then on.
+    // Its own layer from then on: empty, or, when pages are copied over, the
+    // one it had under this name.
     string new = 3;
   }
   // For a state whose layers are not the ones the machine's memory is on: one
@@ -272,7 +273,7 @@ message RewindRequest {
 message Rewound {
   Busy busy = 1;
   // The pages the machine wrote since, by how they were undone; for a machine
-  // put on other layers, the pages that differ, all dropped.
+  // put on other layers, the pages that differ.
   uint64 dropped = 2;
   uint64 copied = 3;
 }

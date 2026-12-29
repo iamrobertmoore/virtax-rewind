@@ -33,7 +33,7 @@ fn below(chain: *const Chain, index: u64) Below {
 /// cannot be done at once, and the page is to be dropped: the own page is put
 /// away or is the page of zeros every layer shares, or the page below is not
 /// in memory.
-fn copiedBack(region: *Region, chain: *const Chain, index: u64) bool {
+pub fn copiedBack(region: *Region, chain: *const Chain, index: u64) bool {
     var entry: u64 = 0;
     const page = kernel.store.look(chain.top().store, index, &entry) orelse return false;
     const zeros = kernel.page.zero();
@@ -47,7 +47,7 @@ fn copiedBack(region: *Region, chain: *const Chain, index: u64) bool {
     return true;
 }
 
-const Counts = struct { dropped: u64 = 0, copied: u64 = 0 };
+pub const Counts = struct { dropped: u64 = 0, copied: u64 = 0 };
 
 /// Undoes what the own layer has from page `index` on, which it has, within
 /// the page's group (one bucket's), under that bucket: each run of pages

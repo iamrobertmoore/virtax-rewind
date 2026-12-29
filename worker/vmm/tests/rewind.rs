@@ -1305,6 +1305,10 @@ async fn two_machines_go_to_any_point_of_their_tree() {
             over: node.under.clone(),
             new: layer(&format!("{}.{round}{last}", walker.region.name)),
         };
+        let how = match round % 3 {
+            0 => Revert::Drop,
+            _ => Revert::Copy,
+        };
         let _ = walker.vm.pause();
         if round % 2 == 1 {
             walker.vm.quiet().expect("its disks have nothing under way");
@@ -1325,7 +1329,7 @@ async fn two_machines_go_to_any_point_of_their_tree() {
             let since = Instant::now();
             walker
                 .vm
-                .rewind_onto(&node.point.state, std::slice::from_ref(&onto))
+                .rewind_onto(&node.point.state, std::slice::from_ref(&onto), how)
                 .expect("the machine is put there");
             // One that is what it was at the point already cannot be left so.
             let was = planted();
@@ -1346,10 +1350,10 @@ async fn two_machines_go_to_any_point_of_their_tree() {
         let since = Instant::now();
         let rewound = walker
             .vm
-            .rewind_onto(&node.point.state, std::slice::from_ref(&onto))
+            .rewind_onto(&node.point.state, std::slice::from_ref(&onto), how)
             .expect("the machine is put there");
         held_us.push(since.elapsed().as_micros());
-        pages.push(u128::from(rewound.pages.dropped));
+        pages.push(u128::from(rewound.pages.dropped + rewound.pages.copied));
         walker.own = onto.new;
         walker.under.clone_from(&node.under);
         let (other, fields) = looked(walker, since);

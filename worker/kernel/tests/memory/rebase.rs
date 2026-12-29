@@ -1,14 +1,17 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use virtax_host_module::{Control, MemoryLayerName, PAGE, RebaseFailure, Region, Revert, Under};
+use virtax_host_module::{
+    Control, FrozenSince, MemoryLayerName, PAGE, RebaseFailure, Region, Revert, Reverted, Under,
+};
 use virtax_machine::Bytes;
 
 use crate::common::{Base, base_page, forgotten, freeze, frozen_layer, layer, mapped, removed};
-use crate::freeze::{mapped_again, unmap};
+use crate::freeze::{held_within, mapped_again, unmap};
 use crate::mapping::Mapping;
 
 const MIB: u64 = 1 << 20;
+const BOTH: [Revert; 2] = [Revert::Drop, Revert::Copy];
 
 /// A point of a tree: the layers under it, from the lowest up, and byte 100
 /// of each page of a memory frozen there.
@@ -52,14 +55,15 @@ fn rebased(
     mapping: &Mapping,
     own: &MemoryLayerName,
     over: &[MemoryLayerName],
-) -> (MemoryLayerName, u64) {
+    revert: Revert,
+) -> (MemoryLayerName, Reverted) {
     let new = crate::common::own();
-    let unmapped = mapping
+    let told = mapping
         .memory
-        .rebase(own, over, &new)
+        .rebase(own, over, &new, revert)
         .expect("the module answers")
         .expect("the layers are there");
-    (new, unmapped)
+    (new, told)
 }
 
 fn minor_faults() -> i64 {
@@ -154,7 +158,8 @@ fn a_memory_put_on_any_point_of_a_tree_reads_as_that_point_did() {
             }
             _ => {
                 let to = usize::try_from(chance.below(points.len() as u64)).expect("it is small");
-                (*own, _) = rebased(mapping, own, &points[to].layers);
+                let how = BOTH[usize::try_from(chance.below(2)).expect("it is small")];
+                (*own, _) = rebased(mapping, own, &points[to].layers, how);
                 *on = to;
                 now.clone_from(&points[to].seen);
                 sideways += 1;
@@ -212,8 +217,8 @@ fn a_rebase_leaves_what_both_points_share_mapped() {
     }
     let region = freeze(&control, &region);
     let left = under(&region);
-    let (own, unmapped) = rebased(&mapping, &region.chain.own, &root);
-    assert_eq!(unmapped, 100, "the branch given up");
+    let (own, told) = rebased(&mapping, &region.chain.own, &root, Revert::Drop);
+    assert_eq!(told.dropped, 100, "the branch given up");
     for index in 50..200 {
         mapping.write(index, 0x33);
     }
@@ -241,10 +246,10 @@ fn a_rebase_leaves_what_both_points_share_mapped() {
         .map(|index| u64::from(mapping.page(index)[100]))
         .sum();
     assert_ne!(all, 0);
-    let (_, unmapped) = rebased(&mapping, &region.chain.own, &left);
+    let (_, told) = rebased(&mapping, &region.chain.own, &left, Revert::Copy);
     assert_eq!(
-        unmapped,
-        200 + 10,
+        (told.dropped, told.copied),
+        (200, 10),
         "both branches, and what was written since"
     );
     let before = minor_faults();
@@ -260,6 +265,108 @@ fn a_rebase_leaves_what_both_points_share_mapped() {
     );
     removed(&control, vec![(region, mapping)]);
     forgotten(&control, [&left[1], &right[1], &root[0]]);
+}
+
+/// Copied over, the pages written since stay mapped and are written again
+/// with no fault; neither point's own pages change.
+#[test]
+#[ignore = "needs root and the host module loaded"]
+fn pages_a_rebase_copies_over_are_written_again_without_a_fault() {
+    const SIZE: u64 = 512;
+    let run = std::process::id();
+    let control = crate::common::open().expect("the host module is loaded");
+    let (region, mapping) = mapped(&control, SIZE, &[], &format!("rebase-kept-{run}"));
+    let mut region = freeze(&control, &region);
+    let root = under(&region);
+    let mut branches = Vec::new();
+    for byte in [0x11u8, 0x22] {
+        region = branch(&control, &mapping, &region, &root, SIZE / 2, SIZE, byte);
+        branches.push(under(&region));
+    }
+    let is = |byte: u8| -> Vec<u8> {
+        (0..SIZE)
+            .map(|index| if index % 2 == 0 { byte } else { 0 })
+            .collect()
+    };
+    let mut own = region.chain.own.clone();
+    let mut faults = Vec::new();
+    for how in BOTH {
+        for (layers, byte) in branches.iter().zip([0x11u8, 0x22]).cycle().take(6) {
+            for index in 0..SIZE {
+                mapping.write(index, 0x33);
+            }
+            let (new, told) = rebased(&mapping, &own, layers, how);
+            own = new;
+            assert_eq!(told.dropped + told.copied, SIZE);
+            assert_eq!(told.copied, if how == Revert::Copy { SIZE } else { 0 });
+            let before = minor_faults();
+            for index in 0..SIZE {
+                mapping.write(index, 0x44);
+            }
+            faults.push(minor_faults() - before);
+            (own, _) = rebased(&mapping, &own, layers, how);
+            assert_eq!(
+                differing(&is(byte), &seen(&mapping, SIZE)),
+                Vec::<usize>::new()
+            );
+        }
+    }
+    println!("virtax-try: faults writing {SIZE} pages again after a rebase: {faults:?}");
+    assert!(faults[..6].iter().all(|faults| *faults >= SIZE as i64));
+    assert!(faults[6..].iter().all(|faults| *faults < 8), "{faults:?}");
+    removed(&control, vec![(region, mapping)]);
+    forgotten(&control, [&branches[0][1], &branches[1][1], &root[0]]);
+}
+
+/// A freeze that comes into a rebase that keeps the own layer keeps what is
+/// left of it for the point it makes, and the rebase says it was overtaken.
+#[test]
+#[ignore = "needs root and the host module loaded"]
+fn a_rebase_a_freeze_comes_into_says_so_and_leaves_the_new_layer_alone() {
+    crate::away::test_hooks();
+    const SIZE: u64 = 512;
+    let run = std::process::id();
+    let control = crate::common::open().expect("the host module is loaded");
+    let (region, mapping) = mapped(&control, SIZE, &[], &format!("rebase-overtaken-{run}"));
+    let region = freeze(&control, &region);
+    let root = under(&region);
+    for index in 0..SIZE {
+        mapping.write(index, 0x22);
+    }
+    let hook = crate::away::hook("hold_reverted");
+    std::fs::write(&hook, "1\n").expect("the module holds the next revert");
+    let new = crate::common::own();
+    let (answer, held, region) = std::thread::scope(|scope| {
+        let rebasing = scope.spawn(|| {
+            mapping
+                .memory
+                .rebase(&region.chain.own, &root, &new, Revert::Copy)
+        });
+        let held = held_within("hold_reverted", Duration::from_secs(10));
+        let region = freeze(&control, &region);
+        mapping.write(SIZE - 1, 0x33);
+        std::fs::write(&hook, "0\n").expect("the module lets its hook go");
+        (rebasing.join().expect("the rebase ends"), held, region)
+    });
+    assert!(held, "the rebase was held after its first group");
+    assert!(
+        matches!(
+            answer.expect("the module answers"),
+            Err(RebaseFailure::FrozenSince(FrozenSince))
+        ),
+        "it says a freeze came"
+    );
+    assert_eq!(mapping.page(0)[100], 0, "the first group was undone");
+    assert_eq!(mapping.page(SIZE - 2)[100], 0x22, "the rest was not");
+    assert_eq!(
+        mapping.page(SIZE - 1)[100],
+        0x33,
+        "what was written since the new freeze stays"
+    );
+    let second = frozen_layer(&region);
+    assert_eq!(second, new, "the layer kept went by its new name");
+    removed(&control, vec![(region, mapping)]);
+    forgotten(&control, [&second, &root[0]]);
 }
 
 #[test]
@@ -292,7 +399,7 @@ fn a_rebase_that_is_refused_changes_nothing() {
     let refused = |own: &MemoryLayerName, over: &[MemoryLayerName], new: &MemoryLayerName| {
         mapping
             .memory
-            .rebase(own, over, new)
+            .rebase(own, over, new, Revert::Copy)
             .expect("the module answers")
     };
     for wrong in [&none, &other.chain.own] {
@@ -325,7 +432,7 @@ fn a_rebase_that_is_refused_changes_nothing() {
         assert!(
             mapping
                 .memory
-                .rebase(&own, over, &crate::common::own())
+                .rebase(&own, over, &crate::common::own(), Revert::Copy)
                 .is_err()
         );
     }
@@ -361,7 +468,7 @@ fn rebases_under_writing_threads_and_put_away_pages_leave_the_point_once_they_st
     let root = under(&region);
     let mut branches = Vec::new();
     for byte in [0x11u8, 0x33] {
-        rebased(&mapping, &region.chain.own, &root);
+        rebased(&mapping, &region.chain.own, &root, Revert::Drop);
         for index in 0..SIZE {
             mapping.write(index, byte);
         }
@@ -396,14 +503,19 @@ fn rebases_under_writing_threads_and_put_away_pages_leave_the_point_once_they_st
         let until = Instant::now() + Duration::from_secs(4);
         let mut rebases = 0usize;
         while Instant::now() < until {
-            (own, _) = rebased(&mapping, &own, &branches[rebases % 2].0);
+            (own, _) = rebased(
+                &mapping,
+                &own,
+                &branches[rebases % 2].0,
+                BOTH[rebases / 2 % 2],
+            );
             rebases += 1;
         }
         stop.store(true, Ordering::Relaxed);
         rebases
     });
-    for (layers, byte) in branches.iter().chain(&branches) {
-        (own, _) = rebased(&mapping, &own, layers);
+    for ((layers, byte), how) in branches.iter().chain(&branches).zip([1, 1, 0, 1]) {
+        (own, _) = rebased(&mapping, &own, layers, BOTH[how]);
         assert_eq!(
             differing(
                 &vec![*byte; seen(&mapping, SIZE).len()],
@@ -429,7 +541,7 @@ fn branch(
     size: u64,
     byte: u8,
 ) -> Region {
-    rebased(mapping, &region.chain.own, root);
+    rebased(mapping, &region.chain.own, root, Revert::Drop);
     for which in 0..pages {
         mapping.write(which * (size / pages), byte);
     }
@@ -464,17 +576,42 @@ fn a_rebase_is_timed_by_the_pages_that_differ() {
             }
             let to = if round % 2 == 0 { &left } else { &right };
             let began = Instant::now();
-            let (new, unmapped) = rebased(&mapping, &own, to);
+            let (new, told) = rebased(&mapping, &own, to, Revert::Drop);
             took.push(began.elapsed());
             own = new;
-            assert_eq!(unmapped, pages);
+            assert_eq!(told.dropped, pages);
         }
         took.sort();
         println!(
             "virtax-try: a rebase between two branches of {pages} pages each in 1 GiB: {:?}",
             took[took.len() / 2]
         );
-        rebased(&mapping, &own, &root);
+        // With as many written since, on the same pages, and then again.
+        // The largest is left out: the machine this runs in has 3 GiB.
+        for how in BOTH.into_iter().filter(|_| pages <= 10_000) {
+            let (mut took, mut wrote) = (Vec::new(), Vec::new());
+            for round in 0..10 {
+                let began = Instant::now();
+                for which in 0..pages {
+                    mapping.write(which * (SIZE / pages), 0x44);
+                }
+                wrote.push(began.elapsed());
+                let to = if round % 2 == 0 { &left } else { &right };
+                let began = Instant::now();
+                let (new, told) = rebased(&mapping, &own, to, how);
+                took.push(began.elapsed());
+                own = new;
+                assert_eq!(told.dropped + told.copied, pages);
+            }
+            took.sort();
+            wrote.sort();
+            println!(
+                "virtax-try: {how:?}, with those {pages} written since: {:?} (written again in {:?})",
+                took[took.len() / 2],
+                wrote[wrote.len() / 2]
+            );
+        }
+        rebased(&mapping, &own, &root, Revert::Drop);
         region = freeze(&control, &region);
         made.push(under(&region)[1].clone());
         made.push(left[1].clone());

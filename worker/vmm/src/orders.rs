@@ -1639,7 +1639,7 @@ impl vmm_server::Vmm for Orders {
             };
             let rewound = match onto.is_empty() {
                 true => vm.rewind(&state, &own, revert),
-                false => vm.rewind_onto(&state, &onto),
+                false => vm.rewind_onto(&state, &onto, revert),
             }
             .map_err(|not| match not {
                 NotRewound::Refused(why) => not_rewound(format!("{why:#}")),

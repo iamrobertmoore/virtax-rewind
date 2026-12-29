@@ -168,6 +168,8 @@ pub enum RebaseFailure {
     LayerIncomplete(LayerIncomplete),
     #[error(transparent)]
     LayerExists(LayerExists),
+    #[error(transparent)]
+    FrozenSince(FrozenSince),
 }
 
 #[derive(Debug, thiserror::Error)]
