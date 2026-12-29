@@ -117,7 +117,7 @@ impl Chain {
         self
     }
 
-    fn top_down(&self) -> impl Iterator<Item = &Arc<Layer>> {
+    pub(super) fn top_down(&self) -> impl Iterator<Item = &Arc<Layer>> {
         self.live.iter().chain(self.frozen.iter().rev())
     }
 }

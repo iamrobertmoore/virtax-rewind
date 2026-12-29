@@ -38,7 +38,7 @@ async fn branch(
     Ok(machine.capture().name("rewind-bench").wait().await?.id)
 }
 
-pub async fn branches(bed: &Bed, rounds: usize) -> Result<serde_json::Value> {
+pub async fn branches(bed: &Bed, rounds: usize, most_mib: u64) -> Result<serde_json::Value> {
     let machine = bed.client.machine(&bed.machine);
     let data = bed.client.disks().from_image(bed::IMAGE).wait().await?;
     machine
@@ -47,7 +47,7 @@ pub async fn branches(bed: &Bed, rounds: usize) -> Result<serde_json::Value> {
     bed::until(&machine, "grep -q ' /data ' /proc/mounts").await?;
     let base = machine.capture().name("rewind-bench").wait().await?.id;
     let mut said = Vec::new();
-    for wrote in WROTE {
+    for wrote in WROTE.into_iter().filter(|(_, mib)| *mib <= most_mib) {
         let ends = [
             ("one", branch(&machine, &base, "one", wrote).await?),
             ("two", branch(&machine, &base, "two", wrote).await?),
@@ -65,6 +65,15 @@ pub async fn branches(bed: &Bed, rounds: usize) -> Result<serde_json::Value> {
             ensure!(found == format!("{name}\n{name}\n"), "it is at {found:?}");
             held.took(rewound.held_still);
             pages.push(rewound.pages);
+        }
+        // Back to where it is now, on the layers it has.
+        let (mut again, mut again_first) = (Times::new(), Times::new());
+        for _ in 0..rounds {
+            let begun = Instant::now();
+            machine.rewind().await?;
+            again.took(begun.elapsed());
+            ran(&machine, "cat /run/branch /data/branch").await?;
+            again_first.took(begun.elapsed());
         }
         // What the same takes with a machine made for it.
         let mut fresh = Times::new();
@@ -86,6 +95,8 @@ pub async fn branches(bed: &Bed, rounds: usize) -> Result<serde_json::Value> {
             "held_still_ms": held.said(),
             "call_ms": calls.said(),
             "until_first_exec_ms": first.said(),
+            "to_where_it_is_call_ms": again.said(),
+            "to_where_it_is_until_first_exec_ms": again_first.said(),
             "new_machine_until_first_exec_ms": fresh.said(),
         }));
         machine.rewind().to(&base).await?;

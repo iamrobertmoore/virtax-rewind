@@ -18,7 +18,7 @@ use super::cluster::{LayerName, VolumeName};
 use super::disk::{Chain, Disk};
 use super::engine::Engine;
 use super::engine::refuse_frozen_unplaced;
-use super::extents::Piece;
+use super::extents::{Piece, Place};
 use super::layer::Layer;
 use super::{DiskError, EngineError, SECTOR};
 
@@ -115,6 +115,70 @@ fn apart<'a>(one: &'a [Arc<Layer>], other: &'a [Arc<Layer>]) -> impl Iterator<It
     apart.into_iter()
 }
 
+/// Which layer sectors are read from, in the order of the sectors: none where
+/// they read as zeros. What a frozen layer has at a sector is always the same.
+#[derive(Default)]
+struct Sources<'a>(Vec<(u64, u64, Option<&'a LayerName>)>);
+
+impl<'a> Sources<'a> {
+    /// Of all that `runs` names, in `layers` from the top one down.
+    fn add(&mut self, layers: &[&'a Layer], runs: &Runs) {
+        let mut pieces = Vec::new();
+        for (from, to) in &runs.0 {
+            let mut holes = vec![(*from, to - from)];
+            for layer in layers {
+                pieces.clear();
+                for (sector, sectors) in holes.drain(..) {
+                    layer.pieces(sector, sectors, &mut pieces);
+                }
+                for piece in &pieces {
+                    match *piece {
+                        Piece::Hole { sector, sectors } => holes.push((sector, sectors)),
+                        Piece::Found {
+                            sector,
+                            sectors,
+                            place,
+                        } => {
+                            let of = matches!(place, Place::Data(_)).then_some(&layer.name);
+                            self.0.push((sector, sector + sectors, of));
+                        }
+                    }
+                }
+                if holes.is_empty() {
+                    break;
+                }
+            }
+            let zeros = |(sector, sectors)| (sector, sector + sectors, None);
+            self.0.extend(holes.into_iter().map(zeros));
+        }
+    }
+
+    /// Where the two, which are of the same sectors, are not of one source.
+    fn differ(mut self, mut other: Self) -> Runs {
+        self.0.sort_unstable_by_key(|(from, ..)| *from);
+        other.0.sort_unstable_by_key(|(from, ..)| *from);
+        let mut runs = Runs::default();
+        let (mut one, mut two) = (self.0.iter().peekable(), other.0.iter().peekable());
+        while let (Some((from, to, of)), Some((start, end, then))) = (one.peek(), two.peek()) {
+            let (since, until) = (*from.max(start), *to.min(end));
+            if of != then && since < until {
+                runs.add(since, until - since);
+            }
+            if *to == until {
+                one.next();
+            }
+            if *end == until {
+                two.next();
+            }
+        }
+        runs
+    }
+}
+
+fn down(layers: &[Arc<Layer>]) -> Vec<&Layer> {
+    layers.iter().rev().map(|layer| &**layer).collect()
+}
+
 /// What a volume has written since its latest freeze, or since that was
 /// undone last: with another volume to be undone to, what differs from that.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,41 +196,54 @@ pub struct Undone {
 }
 
 impl Disk {
-    /// What is to be written for the disk to read as `onto` does: all it wrote
-    /// since it was undone last, and all that a layer of only one of what it
-    /// stands on and `onto` has. A disk never undone since its live layer was
-    /// made stands on its frozen layers, and has all it wrote in the live
-    /// layer's own map; so does one opened again, whatever it was undone to.
+    /// What is to be written for the disk to read as `onto` does. It is of
+    /// all it wrote since it was undone last, and all that a layer of only one
+    /// of what it stands on and `onto` has: but for what is read from the same
+    /// layer in both, and what is zeros in both, as where a new file system is
+    /// still being zeroed. A disk never undone since its live layer was made
+    /// stands on its frozen layers, and has all it wrote in the live layer's
+    /// own map; so does one opened again, whatever it was undone to.
     fn since(&self, chain: &Chain, onto: &[Arc<Layer>]) -> Runs {
         let kept = self.since.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut runs = Runs::default();
-        let mut add = |layer: &Layer| {
-            let mut pieces = Vec::new();
-            layer.pieces(0, self.size() / SECTOR, &mut pieces);
-            for piece in pieces {
-                if let Piece::Found {
-                    sector, sectors, ..
-                } = piece
-                {
-                    runs.add(sector, sectors);
+        let of = |layers: &mut dyn Iterator<Item = &Layer>| {
+            let (mut runs, mut pieces) = (Runs::default(), Vec::new());
+            for layer in layers {
+                pieces.clear();
+                layer.pieces(0, self.size() / SECTOR, &mut pieces);
+                for piece in &pieces {
+                    if let Piece::Found {
+                        sector, sectors, ..
+                    } = *piece
+                    {
+                        runs.add(sector, sectors);
+                    }
                 }
             }
+            runs
         };
-        match &*kept {
+        // What it has is in its own layers wherever it wrote since: as after
+        // an undo that did not end, which left some of it as it was.
+        let own: Vec<&Layer> = chain.top_down().map(|layer| &**layer).collect();
+        let parts = match &*kept {
             Some(stands) => {
-                apart(&stands.on, onto).for_each(&mut add);
+                let mut below = of(&mut apart(&stands.on, onto));
                 for (from, to) in &stands.runs.0 {
-                    runs.add(*from, to - from);
+                    below.remove(*from, to - from);
                 }
+                let since = Runs(stands.runs.0.clone());
+                vec![(down(&stands.on), below), (own, since)]
             }
             None => {
-                apart(&chain.frozen, onto).for_each(&mut add);
-                if let Some(live) = &chain.live {
-                    add(live);
-                }
+                let live = chain.live.as_deref();
+                vec![(own, of(&mut apart(&chain.frozen, onto).chain(live)))]
             }
+        };
+        let (mut now, mut then) = (Sources::default(), Sources::default());
+        for (layers, runs) in &parts {
+            now.add(layers, runs);
+            then.add(&down(onto), runs);
         }
-        runs
+        now.differ(then)
     }
 
     /// Reads what `onto` holds at all that `runs` names, for `each` of its

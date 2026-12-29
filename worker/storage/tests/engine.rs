@@ -1858,17 +1858,22 @@ fn a_volume_undone_reads_as_at_its_latest_freeze_everywhere() {
         random % below
     };
     for round in 0..40 {
+        // What is to be undone: not where zeros are written over zeros.
         let mut touched = vec![false; (size / 512) as usize];
         for _ in 0..30 {
             let sectors = 1 + draw(120);
             let sector = draw(size / 512 - sectors);
-            match draw(4) {
+            let how = draw(4);
+            match how {
                 0 => disk.write_zeroes(sector * 512, sectors * 512),
                 1 => disk.discard(sector * 512, sectors * 512),
                 _ => disk.write(sector * 512, &pattern(round + 2, (sectors * 512) as usize)),
             }
             .expect("a write");
-            touched[sector as usize..(sector + sectors) as usize].fill(true);
+            for sector in sector as usize..(sector + sectors) as usize {
+                let zeros = then[sector * 512..][..512].iter().all(|byte| *byte == 0);
+                touched[sector] = how > 1 || !zeros;
+            }
         }
         let bytes = touched.iter().filter(|touched| **touched).count() as u64 * 512;
         assert!(everything(&disk) != then, "round {round} changed nothing");

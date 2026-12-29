@@ -135,6 +135,9 @@ enum Bench {
     Branches {
         #[arg(long, default_value_t = 20)]
         rounds: usize,
+        /// Leaves out the rows that write more than this to the disk.
+        #[arg(long, default_value_t = 256)]
+        most_mib: u64,
         #[arg(long)]
         out: Option<std::path::PathBuf>,
     },
@@ -239,7 +242,11 @@ async fn main() -> Result<()> {
         | Bench::Soak { .. }
         | Bench::Summary { .. } => return Ok(()),
         Bench::Disk { rounds, out } => (disk::disk(&bed, rounds).await, out),
-        Bench::Branches { rounds, out } => (branches::branches(&bed, rounds).await, out),
+        Bench::Branches {
+            rounds,
+            most_mib,
+            out,
+        } => (branches::branches(&bed, rounds, most_mib).await, out),
         Bench::Tree {
             rounds,
             points,
