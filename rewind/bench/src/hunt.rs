@@ -15,7 +15,7 @@ use crate::redis::{self, Command};
 
 pub const IMAGE: &str = "docker.io/library/redis:7.0.9";
 /// The server, and something after it that keeps the machine when it ends.
-pub const RUNS: &str = "redis-server --save '' --appendonly no --enable-debug-command yes --logfile /run/redis.log; sleep 1000000";
+pub const RUNS: &str = "redis-server --save '' --appendonly no --enable-debug-command yes --crash-memcheck-enabled no --logfile /run/redis.log; sleep 1000000";
 
 /// What the server holds when the point is taken.
 const LOADS: &str = "until redis-cli ping >/dev/null 2>&1; do sleep 0.05; done; \
@@ -43,8 +43,12 @@ pub async fn play(machine: &MachineHandle, case: &[Command]) -> Result<Ended> {
         .iter()
         .flat_map(|command| redis::written(command))
         .collect();
-    // What is sent is kept open: its end would have the server hang up.
-    let sent = tokio_stream::iter([sent]).chain(tokio_stream::pending());
+    // What is sent is kept open until the case is over: its end would have
+    // the server hang up. Left open after that, it would hold the machine's
+    // vmm when the machine is stopped.
+    let (_over, until_over) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+    let sent =
+        tokio_stream::iter([sent]).chain(tokio_stream::wrappers::ReceiverStream::new(until_over));
     let to = TunnelTo::Port {
         port: 6379,
         address: None,

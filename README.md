@@ -1,5 +1,7 @@
 # Rewind
 
+![Two terminals crash the same Redis with one command and bring it back with its 200,007 keys, over and over. After about twenty seconds new machines from the point have done it 48 times and vx machine rewind 438 times.](rewind/rewind.gif)
+
 <!-- headline -->
 **6.5 ms** to put a running machine back, against 92 ms to make a new one from the same point. With a command that writes 4 MiB after every reset, reset and work take **28 ms** against 213 ms. One after the other that is **35 a second** against 3.1, or 4.7 if removing the used machine took no time.
 <!-- /headline -->

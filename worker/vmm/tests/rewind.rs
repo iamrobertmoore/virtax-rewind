@@ -862,7 +862,7 @@ async fn a_machine_put_back_in_place_is_what_it_was() {
         let disk = read.starts_with(&on_the_host(&bed.disk, skip));
         let inside = mark == "then" && sum == kept;
         println!(
-            "virtax-try: round {round}: {} pages undone; of all {compared} pages {} other than at the point, of the state's fields {}",
+            "virtax-try: round {round}: {} pages undone, then all {compared} compared: {} differ; registers, clocks, queues: {} differ",
             pages.last().unwrap_or(&0),
             other.len(),
             fields.len(),
@@ -947,7 +947,7 @@ async fn what_a_rewind_leaves_undone_is_always_found() {
             };
             match caught {
                 true => println!(
-                    "virtax-try: {undone:?} left undone on purpose, and found: pages {pages:x?}, fields {fields:?}"
+                    "virtax-try: {undone:?} left undone on purpose. Found: pages {pages:x?}, state {fields:?}"
                 ),
                 false => println!(
                     "virtax-try: {undone:?} NOT FOUND: pages {pages:x?}, fields {fields:?}"
