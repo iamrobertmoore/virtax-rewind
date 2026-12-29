@@ -14,6 +14,8 @@
 //! file back from them.
 //! `after` has a machine that was put back use a connection open at its
 //! point, be forked, hibernate and wake.
+//! `kills` ends the worker, the storage server or the vmm while a rewind goes
+//! on, and looks at what runs after.
 //! `refusals` brings about each reason a machine is not put back.
 //! `summary` writes the README's tables from the result files.
 //! `crash` ends a loaded Redis and brings it back, counted on the screen.
@@ -28,6 +30,7 @@ mod crash;
 mod curve;
 mod disk;
 mod hunt;
+mod kills;
 mod rates;
 mod redis;
 mod refusals;
@@ -120,6 +123,13 @@ enum Bench {
         #[arg(long)]
         out: Option<std::path::PathBuf>,
     },
+    /// Rewinds cut short by killing what makes them, at random moments.
+    Kills {
+        #[arg(long, default_value_t = 30)]
+        rounds: usize,
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
     /// Each reason a machine is not put back, brought about on purpose.
     Refusals {
         #[arg(long)]
@@ -178,6 +188,7 @@ async fn main() -> Result<()> {
         Bench::Summary { results, readme } => return summary::write(&results, &readme),
         Bench::Refusals { out } => return said(&refusals::refusals().await?, out),
         Bench::After { rounds, out } => return said(&after::after(rounds).await?, out),
+        Bench::Kills { rounds, out } => return said(&kills::kills(rounds).await?, out),
         Bench::Curve { rounds, out } => return said(&curve::curve(rounds).await?, out),
         Bench::Soak { seconds, look, out } => {
             let soaked = soak::soak(Duration::from_secs(seconds), &look).await?;
@@ -201,6 +212,7 @@ async fn main() -> Result<()> {
     let (measured, out) = match bench {
         Bench::Refusals { .. }
         | Bench::After { .. }
+        | Bench::Kills { .. }
         | Bench::Curve { .. }
         | Bench::Soak { .. }
         | Bench::Summary { .. } => return Ok(()),

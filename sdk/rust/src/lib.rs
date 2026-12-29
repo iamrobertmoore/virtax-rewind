@@ -51,8 +51,8 @@ pub use disk::{
     ListDisks, Password, PinDisk, Pinned, ReadyDisk, UpdateDisk,
 };
 pub use error::{
-    AskedPort, Class, Conflict, Error, Exhausted, Forbidden, Given, Invalid, Limited, Missing,
-    RulePart, TargetList, Transport, Unavailable, Unready,
+    AskedPort, Class, Conflict, Error, Exhausted, Forbidden, Given, Invalid, Left, Limited,
+    Missing, RulePart, TargetList, Transport, Unavailable, Unready,
 };
 pub use fs::{Entry, EntryType, Fs, Read};
 pub use gateways::{

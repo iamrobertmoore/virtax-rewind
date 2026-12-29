@@ -85,6 +85,9 @@ struct Held {
     assets: Option<Shown>,
     /// The connections to init the run's calls are made on.
     connections: crate::call::Connections,
+    /// The disks still to be undone since the machine was put back: it is
+    /// not let run on before.
+    owed: Vec<proto::OwedDisk>,
     prepared: Option<(Prepared, mpsc::UnboundedReceiver<Ending>)>,
     /// The machine ended itself and its disks are being let go: it is not
     /// yet stopped, and nothing more may be done with it until it is.
@@ -358,6 +361,17 @@ fn not_rewound(why: String) -> Status {
         format!("the machine cannot be put back where it is: {why}"),
         "virtax.vmm.NotRewound",
         &proto::NotRewound { why },
+    )
+}
+
+fn disks_owed(disks: &[proto::OwedDisk]) -> Status {
+    failure(
+        Code::FailedPrecondition,
+        "the machine was put back and its disks are not yet",
+        "virtax.vmm.DisksOwed",
+        &proto::DisksOwed {
+            disks: disks.to_vec(),
+        },
     )
 }
 
@@ -1258,6 +1272,7 @@ impl vmm_server::Vmm for Orders {
                 vm: None,
                 assets,
                 connections: crate::call::Connections::default(),
+                owed: Vec::new(),
                 prepared: None,
                 ending: false,
                 why_ended: None,
@@ -1447,8 +1462,9 @@ impl vmm_server::Vmm for Orders {
         &self,
         request: Request<proto::StopRequest>,
     ) -> Result<Response<proto::Busy>, Status> {
+        let request = request.into_inner();
+        let undone = request.disks_undone;
         let grace = request
-            .into_inner()
             .grace
             .filter(|grace| grace.is_finite() && *grace > 0.0)
             .map(Duration::from_secs_f64);
@@ -1457,11 +1473,15 @@ impl vmm_server::Vmm for Orders {
         {
             return Ok(answer);
         }
-        self.blocking(|shared| {
+        self.blocking(move |shared| {
             let mut holding = shared.settled("a stop");
             let Holding::Busy(held) = &mut *holding else {
                 return Err(unoccupied());
             };
+            if !undone && !held.owed.is_empty() {
+                return Err(disks_owed(&held.owed));
+            }
+            held.owed.clear();
             if held.prepared.take().is_some() {
                 held.phase = Phase::Stopped;
                 let reply = busy(held);
@@ -1520,9 +1540,10 @@ impl vmm_server::Vmm for Orders {
 
     async fn resume(
         &self,
-        _request: Request<proto::ResumeRequest>,
+        request: Request<proto::ResumeRequest>,
     ) -> Result<Response<proto::Busy>, Status> {
-        self.blocking(|shared| {
+        let undone = request.into_inner().disks_undone;
+        self.blocking(move |shared| {
             let mut holding = lock(&shared.holding);
             let Holding::Busy(held) = &mut *holding else {
                 return Err(unoccupied());
@@ -1533,10 +1554,14 @@ impl vmm_server::Vmm for Orders {
             let (Phase::Paused, Some(vm)) = (held.phase, &held.vm) else {
                 return Err(wrong_phase(held.phase));
             };
+            if !undone && !held.owed.is_empty() {
+                return Err(disks_owed(&held.owed));
+            }
             if let Err(lost) = vm.resume() {
                 shared.publish(&holding);
                 return Err(blocks_lost(&lost));
             }
+            held.owed.clear();
             held.phase = Phase::Running;
             let reply = busy(held);
             shared.publish(&holding);
@@ -1602,6 +1627,7 @@ impl vmm_server::Vmm for Orders {
             // Init has none of the connections of the time given up: a call
             // made on one before it is seen to be cut would fail.
             held.connections = crate::call::Connections::default();
+            held.owed = request.disks;
             let steps: Vec<String> = rewound
                 .steps
                 .iter()
@@ -1640,6 +1666,11 @@ impl vmm_server::Vmm for Orders {
             let (Phase::Paused, Some(vm)) = (held.phase, &held.vm) else {
                 return Err(wrong_phase(held.phase));
             };
+            if !held.owed.is_empty() {
+                return Err(cannot_save(
+                    "it was put back to its point and its disks are not yet".to_owned(),
+                ));
+            }
             let started = std::time::Instant::now();
             let (mut state, mut steps) = vm
                 .save_timed()

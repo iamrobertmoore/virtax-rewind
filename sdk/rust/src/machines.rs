@@ -496,7 +496,8 @@ impl MachineHandle {
     }
 
     /// Puts a running machine back to its latest point where it runs: the same machine, at the same addresses, with
-    /// the memory, processors and devices it had then. Its disks are not put back.
+    /// the memory, processors, devices and disks it had then: what it wrote to its disks since is undone, up to 1 GiB
+    /// in all.
     pub fn rewind(&self) -> Rewind {
         Rewind {
             client: self.client.clone(),
@@ -1466,9 +1467,10 @@ pub struct Rewound {
 ///
 /// # Errors
 ///
-/// [`Conflict::CannotRewind`](crate::Conflict::CannotRewind) when one of its disks was written since the point, when
-/// the point named is not its latest, or when it has none to go back to: the machine then runs on as it was, unless
-/// `why` says otherwise. [`Missing::NoSuchMachine`](crate::Missing::NoSuchMachine),
+/// [`Conflict::CannotRewind`](crate::Conflict::CannotRewind) when it wrote more than 1 GiB to its disks since the
+/// point, when a disk, a net, processors or memory were added to it since, when the point named is not its latest, or
+/// when it has none to go back to since it started on its worker, or since that worker did: the machine then runs on
+/// as it was, unless `left` says otherwise. [`Missing::NoSuchMachine`](crate::Missing::NoSuchMachine),
 /// [`Conflict::WrongPhase`](crate::Conflict::WrongPhase) when it is not running, and
 /// [`Unavailable::Unreachable`](crate::Unavailable::Unreachable) when its worker does not answer.
 #[derive(Clone, Debug)]

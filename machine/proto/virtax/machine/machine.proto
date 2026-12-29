@@ -108,9 +108,21 @@ message CannotSave {
   string why = 1;
 }
 
-// The machine was not put back to its latest point where it runs: it runs on
-// as it was, unless why says otherwise.
+// The machine was not put back to its latest point where it runs, or does not
+// run there yet.
 message CannotRewind {
+  // What became of it.
+  enum Left {
+    // It runs on as it was: nothing of it was changed.
+    LEFT_RUNNING = 0;
+    // It is held still, and let run on as soon as it can be. When why says
+    // that it was put back, it runs on from its point.
+    LEFT_HELD = 1;
+    // It was put back in part and never ran so: it was stopped, and starts
+    // again from its disks.
+    LEFT_STOPPED = 2;
+  }
   string machine = 1;
   string why = 2;
+  Left left = 3;
 }

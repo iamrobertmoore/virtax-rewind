@@ -53,7 +53,7 @@ export type Failure = { readonly message: string } & (
   | { class: "missing"; code: "no-such-host-service"; service: ServiceName }
   | { class: "invalid"; code: "no-such-user"; user: string }
   | { class: "conflict"; code: "not-moving"; machine: MachineId }
-  | { class: "conflict"; code: "cannot-rewind"; machine: MachineId; why: string }
+  | { class: "conflict"; code: "cannot-rewind"; machine: MachineId; why: string; left: "running" | "held" | "stopped" }
   | { class: "conflict"; code: "not-ready"; disk?: DiskId; point?: PointId }
   | { class: "conflict"; code: "point-failed"; point: PointId; why: string }
   | { class: "conflict"; code: "wrong-phase"; phase: Phase; toward?: Phase }

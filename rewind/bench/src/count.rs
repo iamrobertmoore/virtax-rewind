@@ -36,6 +36,11 @@ impl Times {
         Some((took.as_secs_f64() * 1e6).round() / 1e3)
     }
 
+    /// The middle one, or none of no time.
+    pub fn median(&self) -> Duration {
+        Duration::from_secs_f64(self.at(0.5).unwrap_or(0.0) / 1e3)
+    }
+
     pub fn said(&self) -> serde_json::Value {
         serde_json::json!({
             "median": self.at(0.5),

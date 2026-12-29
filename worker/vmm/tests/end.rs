@@ -337,7 +337,7 @@ async fn powers_off(never: bool) {
         let mut vmm = VmmClient::new(channel.clone());
         let answered = tokio::time::timeout(
             virtax_vmm::storage::DETACH_BOUND + Duration::from_secs(10),
-            vmm.stop(StopRequest { grace: None }),
+            vmm.stop(StopRequest::default()),
         )
         .await
         .ok();

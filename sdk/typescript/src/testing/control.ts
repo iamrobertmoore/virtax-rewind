@@ -1362,7 +1362,7 @@ export async function control(options: ControlOptions = {}): Promise<Control> {
     "Machine.Rewind": ({ request }) => {
       const m = machine(request["machine"]);
       running(m, "PHASE_RUNNING");
-      const cannot = (why: string) => new Failed("conflict", `the machine is not put back to its latest point: ${why}`, { machine: m["id"], why }, "virtax.machine.CannotRewind");
+      const cannot = (why: string) => new Failed("conflict", `the machine is not put back to its latest point: ${why}`, { machine: m["id"], why, left: "LEFT_RUNNING" }, "virtax.machine.CannotRewind");
       const point = latest.get(m["id"]);
       if (point === undefined) throw cannot("no point was taken of it since it started here, or since this worker did");
       if (request["point"] && request["point"] !== point) throw cannot(`its latest point is ${point}, and it goes back to no other`);

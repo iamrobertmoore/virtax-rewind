@@ -199,6 +199,8 @@ message StartRequest {
 
 message StopRequest {
   optional double grace = 1;
+  // As for a resume: the machine starts again from those disks.
+  bool disks_undone = 2;
 }
 
 message PauseRequest {
@@ -208,7 +210,24 @@ message PauseRequest {
   bool quiet = 1;
 }
 
-message ResumeRequest {}
+message ResumeRequest {
+  // The disks a rewind said are to be undone are: until this is said, a
+  // machine put back with some is not let run on.
+  bool disks_undone = 1;
+}
+
+// A disk with writes since the state a machine is put back to.
+message OwedDisk {
+  string volume = 1;
+  // The layer those writes are in.
+  string live = 2;
+}
+
+// The machine was put back and these disks are not yet: it is held until
+// they are.
+message DisksOwed {
+  repeated OwedDisk disks = 1;
+}
 
 message SaveRequest {}
 
@@ -230,6 +249,9 @@ message RewindRequest {
   // The own layer of each region of the machine's memory, which the state's
   // freeze put on top: the host module undoes what is in these and no other.
   repeated string own = 3;
+  // The disks the asker undoes once the machine is put back, before it is
+  // resumed.
+  repeated OwedDisk disks = 4;
 }
 
 message Rewound {

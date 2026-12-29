@@ -776,12 +776,17 @@ impl crate::storage_server::Storage for Blocks {
         request: Request<crate::WrittenRequest>,
     ) -> Result<Response<crate::WrittenAnswer>, Status> {
         let engine = self.inner.engine.clone();
-        let crate::WrittenRequest { volumes, most } = request.into_inner();
+        let crate::WrittenRequest {
+            volumes,
+            most,
+            within_ms,
+        } = request.into_inner();
+        let until = Instant::now() + Duration::from_millis(within_ms);
         let volumes = reading(move || {
-            volumes
+            let written = volumes
                 .into_iter()
                 .map(|volume| {
-                    let since = engine.since(&VolumeName::from(volume.clone()), most)?;
+                    let since = engine.since(&VolumeName::from(volume.clone()))?;
                     Ok(crate::written_answer::Volume {
                         volume,
                         live: since.live.into(),
@@ -789,7 +794,13 @@ impl crate::storage_server::Storage for Blocks {
                         bytes: since.bytes,
                     })
                 })
-                .collect::<Result<_, _>>()
+                .collect::<Result<Vec<_>, EngineError>>()?;
+            if written.iter().map(|volume| volume.bytes).sum::<u64>() <= most {
+                for volume in written.iter().filter(|volume| volume.bytes > 0) {
+                    engine.read_below(&VolumeName::from(volume.volume.clone()), until)?;
+                }
+            }
+            Ok(written)
         })
         .await?;
         Ok(Response::new(crate::WrittenAnswer { volumes }))
@@ -802,13 +813,17 @@ impl crate::storage_server::Storage for Blocks {
         let engine = self.inner.engine.clone();
         let crate::UndoRequest { volumes, within_ms } = request.into_inner();
         let until = Instant::now() + Duration::from_millis(within_ms);
-        let bytes = reading(move || {
-            volumes.into_iter().try_fold(0, |bytes, volume| {
-                Ok(bytes + engine.undo(&volume.volume.into(), &volume.live.into(), until)?)
-            })
+        let answer = reading(move || {
+            let mut answer = crate::UndoAnswer::default();
+            for volume in volumes {
+                let undone = engine.undo(&volume.volume.into(), &volume.live.into(), until)?;
+                answer.bytes += undone.bytes;
+                answer.left += undone.left;
+            }
+            Ok(answer)
         })
         .await?;
-        Ok(Response::new(crate::UndoAnswer { bytes }))
+        Ok(Response::new(answer))
     }
 
     async fn attach(

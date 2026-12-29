@@ -211,7 +211,9 @@ def test_rewind(control: str) -> None:
             client.machine.rewind(machine, first)
         except virtax.Conflict as error:
             assert error.failure == virtax.CannotRewind(
-                machine=machine.id, why=f"its latest point is {second.id}, and it goes back to no other"
+                machine=machine.id,
+                why=f"its latest point is {second.id}, and it goes back to no other",
+                left="running",
             )
         else:
             raise AssertionError("not refused")

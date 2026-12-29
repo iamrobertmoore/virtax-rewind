@@ -60,4 +60,6 @@ state=a_machine_put_back_in_place_is_what_it_was
 tries "$state" VIRTAX_TRY_ROUNDS="$rounds" VIRTAX_TRY_REVERT=copy
 tries "$state" VIRTAX_TRY_ROUNDS="$rounds" VIRTAX_TRY_REVERT=drop
 tries what_a_rewind_leaves_undone_is_always_found VIRTAX_TRY_ROUNDS=10
-tries no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000
+for cpus in 1 2 4; do
+    tries no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000 VIRTAX_TRY_CPUS=$cpus
+done

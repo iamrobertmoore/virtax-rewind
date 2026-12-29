@@ -490,7 +490,7 @@ async fn moves_bytes_between_the_vmm_and_init() {
         shell(&mut vmm, &format!("rm -f {at}")).await;
     }
 
-    vmm.stop(StopRequest { grace: None })
+    vmm.stop(StopRequest::default())
         .await
         .expect("the machine stops");
     running.stop().await;

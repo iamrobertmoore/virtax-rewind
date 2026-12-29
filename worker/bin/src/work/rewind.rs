@@ -8,9 +8,12 @@
 //! Its disks go back with it: what each wrote since the point's freeze is
 //! undone by the storage server, after the memory. Until the memory is
 //! touched the machine can still be refused, and runs on as it was; so what
-//! an undo of the disks needs to read is read by then.
+//! an undo of the disks needs to read is read by then. From then on its vmm
+//! holds it until the disks are undone, and says which are not to whoever
+//! asks it to resume: this worker again, or one started after it.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use virtax_vmm as vmm;
@@ -28,14 +31,19 @@ type Storage = virtax_storage::storage_client::StorageClient<tonic::transport::C
 const SHEDS_EVERY: u32 = 256;
 
 /// How long the storage server is given to say what the machine's disks wrote
-/// and to read what lies below it.
+/// and to read what lies below it: asked first while the machine runs, less
+/// than its caller waits, and again once it is held, when little is left to
+/// read.
+const STORAGE_READS: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 8 });
 const STORAGE_ANSWERS: Duration = Duration::from_secs(5);
 
-/// How long it goes on undoing that, all of which it can read from this
-/// worker's own disk, before it gives up; and how long its answer is waited
-/// for, a last write of a log over its bound included.
-const STORAGE_UNDOES: Duration = Duration::from_secs(20);
-const STORAGE_UNDONE: Duration = Duration::from_secs(35);
+/// How long it undoes that before it says how much is left; how long its
+/// answer is waited for, a last write of a log over its bound included; and
+/// for how long it is asked to go on before the machine is left held, to be
+/// tried again.
+const STORAGE_UNDOES: Duration = Duration::from_secs(5);
+const STORAGE_UNDONE: Duration = Duration::from_secs(20);
+const DISKS_UNDONE: Duration = Duration::from_secs(60);
 
 /// A machine that wrote more than this to its disks since the point is
 /// refused: it is held still while they are undone.
@@ -83,6 +91,53 @@ impl Latest {
         }
     }
 
+    /// Asks the storage server at `blocks` which layer each of `disks` writes
+    /// to, right after the point: in time the one below may be merged into
+    /// another, and no longer tell. One not told is learnt at a rewind.
+    pub(super) async fn learns(&mut self, blocks: &Path, disks: &[Disk]) {
+        let Ok(said) = self.written(blocks, disks, 0, STORAGE_ANSWERS).await else {
+            return;
+        };
+        for disk in disks {
+            if let Some(top) = self.tops.get(&disk.name)
+                && let Some(said) = said.iter().find(|said| said.volume == disk.volume.0)
+                && top.0 == said.top
+            {
+                self.lives.insert(said.volume.clone(), said.live.clone());
+            }
+        }
+    }
+
+    /// What `disks` wrote since they were last frozen, all that lies below it
+    /// read when it is no more than `most`.
+    async fn written(
+        &mut self,
+        blocks: &Path,
+        disks: &[Disk],
+        most: u64,
+        within: Duration,
+    ) -> Result<Vec<virtax_storage::written_answer::Volume>, String> {
+        if disks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let storage = self
+            .storage
+            .get_or_insert_with(|| Storage::new(virtax_program::unix_channel(blocks)));
+        let asked = storage.written(virtax_storage::WrittenRequest {
+            volumes: disks.iter().map(|disk| disk.volume.0.clone()).collect(),
+            most,
+            within_ms: within.as_millis() as u64,
+        });
+        let why = match tokio::time::timeout(within, asked).await {
+            Ok(Ok(answer)) => return Ok(answer.into_inner().volumes),
+            Ok(Err(status)) => status.message().to_owned(),
+            Err(_) => String::from("it did not answer in time"),
+        };
+        Err(format!(
+            "its storage server does not say what its disks wrote: {why}"
+        ))
+    }
+
     /// Whether what the machine wrote in `regions` since the point is all in
     /// the layers its freeze put on top.
     fn stands(&self, regions: &[HeldRegion]) -> bool {
@@ -99,7 +154,7 @@ impl Latest {
         &mut self,
         disks: &[Disk],
         said: Vec<virtax_storage::written_answer::Volume>,
-    ) -> Result<Vec<virtax_storage::undo_request::Volume>, String> {
+    ) -> Result<Vec<vmm::OwedDisk>, String> {
         let bytes: u64 = said.iter().map(|said| said.bytes).sum();
         let mut undo = Vec::new();
         for disk in disks {
@@ -121,7 +176,7 @@ impl Latest {
             }
             self.lives.insert(volume.to_owned(), said.live.clone());
             if said.bytes > 0 {
-                undo.push(virtax_storage::undo_request::Volume {
+                undo.push(vmm::OwedDisk {
                     volume: volume.to_owned(),
                     live: said.live.clone(),
                 });
@@ -266,6 +321,16 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         let blocks = self.parts.paths.blocks.clone();
         let running = self.running.as_mut().ok_or(NotRewound::NotHere)?;
         let latest = running.latest.as_mut().ok_or(NotRewound::NotHere)?;
+        // While it runs, so that one that is refused is not held for it, and
+        // one that wrote much not while that is read.
+        let said = latest
+            .written(&blocks, &found.disks, DISKS_MOST, STORAGE_READS)
+            .await
+            .map_err(NotRewound::Refused)?;
+        latest
+            .disks_since(&found.disks, said)
+            .map_err(NotRewound::Refused)?;
+        mark("read");
         // As for a capture: a moment of the start is told before it is undone.
         if found.begin.is_some() {
             moment_told(id, &running.after, &running.orders).await;
@@ -280,7 +345,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             let why = format!("its vmm refused to pause it: {}", status.message());
             // It may hold it all the same, as when only its disks would not
             // be quiet: it is let run on, and tried again if it does not.
-            if let Err(status) = running.orders.resume(vmm::ResumeRequest {}).await
+            if let Err(status) = running.orders.resume(vmm::ResumeRequest::default()).await
                 && !runs_already(&status)
             {
                 running.phase = Phase::Paused;
@@ -291,38 +356,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         running.phase = Phase::Paused;
         runs::paused_said(&self.shared.runs, id);
         mark("pause");
-        let volumes: Vec<String> = found
-            .disks
-            .iter()
-            .map(|disk| disk.volume.0.clone())
-            .collect();
-        let said = match volumes.is_empty() {
-            true => Ok(Vec::new()),
-            false => {
-                let storage = latest
-                    .storage
-                    .get_or_insert_with(|| Storage::new(virtax_program::unix_channel(&blocks)));
-                let asked = storage.written(virtax_storage::WrittenRequest {
-                    volumes,
-                    most: DISKS_MOST,
-                });
-                // The machine is held still meanwhile.
-                match tokio::time::timeout(STORAGE_ANSWERS, asked).await {
-                    Ok(answer) => answer.map(|answer| answer.into_inner().volumes),
-                    Err(_) => Err(tonic::Status::deadline_exceeded(
-                        "it did not answer in time",
-                    )),
-                }
-            }
-        };
+        let said = latest
+            .written(&blocks, &found.disks, DISKS_MOST, STORAGE_ANSWERS)
+            .await;
         mark("disks");
-        let disks = match said {
-            Ok(said) => latest.disks_since(&found.disks, said),
-            Err(status) => Err(format!(
-                "its storage server does not say what its disks wrote: {}",
-                status.message()
-            )),
-        };
+        let disks = said.and_then(|said| latest.disks_since(&found.disks, said));
         let disks = match disks {
             Ok(disks) => disks,
             Err(why) => {
@@ -341,6 +379,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 state: latest.state.0.clone(),
                 undo: undo.into(),
                 own: latest.own.iter().map(|(_, own)| own.to_string()).collect(),
+                disks,
             })
             .await;
         mark("rewind");
@@ -348,25 +387,11 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             Ok(rewound) => rewound.into_inner(),
             Err(status) => return Err(self.not_rewound(id, &status).await),
         };
-        if !disks.is_empty()
-            && let Some(storage) = &mut latest.storage
-        {
-            let undone = undone(storage, disks).await;
-            mark("undo");
-            if let Err(why) = undone {
-                return Err(self
-                    .stopped(
-                        id,
-                        &format!("its memory was put back and its disks only in part: {why}"),
-                    )
-                    .await);
-            }
-        }
         latest.rewinds = latest.rewinds.wrapping_add(1);
         let point = latest.point.clone();
         self.forget_since();
-        if let Err(NotRewound::Refused(why)) = self.runs_on(id).await {
-            return Err(refused(format!(
+        if let Err(NotRewound::Held(why)) = self.runs_on(id).await {
+            return Err(NotRewound::Held(format!(
                 "it was put back to its point {point} all the same: {why}"
             )));
         }
@@ -410,7 +435,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             Ok(()) => Ok(()),
             Err(error) => {
                 self.stays_paused(id, &super::HeldFor::Point, &error);
-                Err(refused(format!(
+                Err(NotRewound::Held(format!(
                     "it was held and does not run on yet: {error:#}; it is tried again"
                 )))
             }
@@ -446,7 +471,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
         if let Err(error) = self.order(id, Steer::Stop { power_button: None }).await {
             tracing::error!(%id, "it could not be stopped either, and its vmm never lets it run on: {error:#}");
         }
-        refused(format!(
+        NotRewound::Stopped(format!(
             "{why}; it was stopped, and starts again from its disks as they are: a machine can be started from the point"
         ))
     }
@@ -461,24 +486,102 @@ fn runs_already(status: &tonic::Status) -> bool {
     .is_some_and(|wrong| wrong.phase == i32::from(virtax_machine::proto::Phase::Running))
 }
 
-/// Has the storage server undo `volumes`. Asked once more when it fails: what
-/// it undid by then stays undone, and it goes on with the rest.
-async fn undone(
-    storage: &mut Storage,
-    volumes: Vec<virtax_storage::undo_request::Volume>,
-) -> Result<(), String> {
-    let mut why = String::new();
-    for _ in 0..2 {
+/// Resumes the machine of a vmm. One put back whose disks are not yet is
+/// resumed once they are: its vmm says which, so that it makes no difference
+/// which worker put it back.
+pub(super) async fn resumed(
+    orders: &mut super::Orders,
+    blocks: &Path,
+) -> Result<tonic::Response<vmm::Busy>, tonic::Status> {
+    match orders.resume(vmm::ResumeRequest::default()).await {
+        Err(status) if let Some(disks) = owed(&status) => {
+            undoes(blocks, disks).await?;
+            let disks_undone = true;
+            orders.resume(vmm::ResumeRequest { disks_undone }).await
+        }
+        answer => answer,
+    }
+}
+
+/// Stops the machine of a vmm, as [`resumed`] resumes it: it starts again
+/// from its disks.
+pub(super) async fn stopped(
+    orders: &mut super::Orders,
+    blocks: &Path,
+    power_button: Option<Duration>,
+) -> Result<tonic::Response<vmm::Busy>, tonic::Status> {
+    let stop = |disks_undone| vmm::StopRequest {
+        grace: power_button.map(|grace| grace.as_secs_f64()),
+        disks_undone,
+    };
+    match orders.stop(stop(false)).await {
+        Err(status) if let Some(disks) = owed(&status) => {
+            undoes(blocks, disks).await?;
+            orders.stop(stop(true)).await
+        }
+        answer => answer,
+    }
+}
+
+fn owed(status: &tonic::Status) -> Option<Vec<vmm::OwedDisk>> {
+    virtax_program::failure_detail::<vmm::DisksOwed>(status, "virtax.vmm.DisksOwed")
+        .map(|owed| owed.disks)
+}
+
+async fn undoes(blocks: &Path, disks: Vec<vmm::OwedDisk>) -> Result<(), tonic::Status> {
+    let started = Instant::now();
+    let mut storage = Storage::new(virtax_program::unix_channel(blocks));
+    let bytes = undone(&mut storage, disks).await.map_err(|why| {
+        tonic::Status::unavailable(format!("what it wrote to its disks is not undone: {why}"))
+    })?;
+    tracing::info!(
+        bytes,
+        undo_us = started.elapsed().as_micros(),
+        "what a machine wrote to its disks since its point is undone"
+    );
+    Ok(())
+}
+
+/// Has the storage server undo `disks`: asked again for as long as it gets on
+/// with it, and a few times more when it does not. What it undid stays undone.
+async fn undone(storage: &mut Storage, disks: Vec<vmm::OwedDisk>) -> Result<u64, String> {
+    let until = Instant::now() + DISKS_UNDONE;
+    let volumes: Vec<_> = disks
+        .into_iter()
+        .map(|disk| virtax_storage::undo_request::Volume {
+            volume: disk.volume,
+            live: disk.live,
+        })
+        .collect();
+    let (mut bytes, mut idle) = (0, 0);
+    loop {
         let asked = storage.undo(virtax_storage::UndoRequest {
             volumes: volumes.clone(),
             within_ms: STORAGE_UNDOES.as_millis() as u64,
         });
-        why = match tokio::time::timeout(STORAGE_UNDONE, asked).await {
-            Ok(Ok(_)) => return Ok(()),
+        let why = match tokio::time::timeout(STORAGE_UNDONE, asked).await {
+            Ok(Ok(answer)) => {
+                let answer = answer.into_inner();
+                bytes += answer.bytes;
+                if answer.left == 0 {
+                    return Ok(bytes);
+                }
+                if answer.bytes > 0 {
+                    idle = 0;
+                }
+                format!("{} MiB are left", answer.left.div_ceil(1 << 20))
+            }
             Ok(Err(status)) => status.message().to_owned(),
             Err(_) => String::from("the storage server did not answer in time"),
         };
-        tracing::warn!(why, "what a machine wrote to its disks was not undone");
+        tracing::warn!(
+            why,
+            "what a machine wrote to its disks is not all undone yet"
+        );
+        idle += 1;
+        if idle > 3 || Instant::now() >= until {
+            return Err(why);
+        }
+        tokio::time::sleep(Duration::from_millis(100) * idle).await;
     }
-    Err(why)
 }

@@ -109,6 +109,7 @@ test("machines: put back to their latest point where they run, and to no other",
     code: "cannot-rewind",
     machine: machine.id,
     why,
+    left: "running",
     message: `the machine is not put back to its latest point: ${why}`,
   });
   await client.machine.pause(machine);

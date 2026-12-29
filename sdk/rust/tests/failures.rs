@@ -8,7 +8,7 @@ use fake::{Fake, failure};
 use prost::Message;
 use tonic::{Code, Status};
 use virtax::{
-    Bytes, Class, Conflict, Error, Exhausted, Forbidden, Invalid, Limited, Missing, Phase,
+    Bytes, Class, Conflict, Error, Exhausted, Forbidden, Invalid, Left, Limited, Missing, Phase,
     RulePart, TargetList, Transport, Unavailable, Unready,
 };
 use virtax_client::api;
@@ -594,14 +594,66 @@ fn table() -> Vec<Sent> {
             name: "virtax.machine.CannotRewind",
             detail: model::CannotRewind {
                 machine: "mch_1".into(),
-                why: "its disk boot was written since".into(),
+                why: "it wrote 1500 MiB to its disks since, and at most 1024 are undone".into(),
+                left: model::cannot_rewind::Left::Running.into(),
             }
             .encode_to_vec(),
-            shown: &["machine mch_1", "why its disk boot was written since"],
+            shown: &["machine mch_1", "why it wrote 1500 MiB to its disks since, and at most 1024 are undone", "left running"],
             class: Class::Conflict,
             is: |e| {
-                matches!(e, Error::Conflict(Conflict::CannotRewind { machine, why })
-                    if machine.as_str() == "mch_1" && why == "its disk boot was written since")
+                matches!(e, Error::Conflict(Conflict::CannotRewind { machine, why, left: Left::Running })
+                    if machine.as_str() == "mch_1" && why == "it wrote 1500 MiB to its disks since, and at most 1024 are undone")
+            },
+        },
+        Sent {
+            code: Code::FailedPrecondition,
+            sentence: "the machine is not put back to its latest point",
+            name: "virtax.machine.CannotRewind",
+            detail: model::CannotRewind {
+                machine: "mch_1".into(),
+                why: "it was held and does not run on yet: its vmm does not answer; it is tried again".into(),
+                left: model::cannot_rewind::Left::Held.into(),
+            }
+            .encode_to_vec(),
+            shown: &["machine mch_1", "why it was held and does not run on yet: its vmm does not answer; it is tried again", "left held"],
+            class: Class::Conflict,
+            is: |e| {
+                matches!(e, Error::Conflict(Conflict::CannotRewind { machine, why, left: Left::Held })
+                    if machine.as_str() == "mch_1" && why == "it was held and does not run on yet: its vmm does not answer; it is tried again")
+            },
+        },
+        Sent {
+            code: Code::FailedPrecondition,
+            sentence: "the machine is not put back to its latest point",
+            name: "virtax.machine.CannotRewind",
+            detail: model::CannotRewind {
+                machine: "mch_1".into(),
+                why: "its memory was put back in part; it was stopped, and starts again from its disks as they are: a machine can be started from the point".into(),
+                left: model::cannot_rewind::Left::Stopped.into(),
+            }
+            .encode_to_vec(),
+            shown: &["machine mch_1", "why its memory was put back in part; it was stopped, and starts again from its disks as they are: a machine can be started from the point", "left stopped"],
+            class: Class::Conflict,
+            is: |e| {
+                matches!(e, Error::Conflict(Conflict::CannotRewind { machine, why, left: Left::Stopped })
+                    if machine.as_str() == "mch_1" && why == "its memory was put back in part; it was stopped, and starts again from its disks as they are: a machine can be started from the point")
+            },
+        },
+        Sent {
+            code: Code::FailedPrecondition,
+            sentence: "the machine is not put back to its latest point",
+            name: "virtax.machine.CannotRewind",
+            detail: model::CannotRewind {
+                machine: "mch_1".into(),
+                why: "a newer worker says so".into(),
+                left: 99,
+            }
+            .encode_to_vec(),
+            shown: &["machine mch_1", "why a newer worker says so", "left unknown"],
+            class: Class::Conflict,
+            is: |e| {
+                matches!(e, Error::Conflict(Conflict::CannotRewind { machine, why, left: Left::Unknown })
+                    if machine.as_str() == "mch_1" && why == "a newer worker says so")
             },
         },
         Sent {

@@ -1055,10 +1055,30 @@ struct Held {
     rewinds: Vec<(Vec<u8>, i32)>,
     /// The layers the last of them was to undo.
     rewound_own: Vec<String>,
+    /// The disks the last of them left to be undone.
+    owed: Vec<vmm::OwedDisk>,
     /// What it answers a rewind with, when not that it made it.
     refuses_rewind: Option<Status>,
     /// The next pause fails with this, the machine held all the same.
     fails_pause: Option<Status>,
+}
+
+impl Held {
+    /// As a vmm does: a machine put back goes nowhere before its disks do.
+    fn settles(&mut self, undone: bool) -> Result<(), Status> {
+        if !undone && !self.owed.is_empty() {
+            return Err(virtax_program::failure(
+                tonic::Code::FailedPrecondition,
+                "the machine was put back and its disks are not yet",
+                "virtax.vmm.DisksOwed",
+                &vmm::DisksOwed {
+                    disks: self.owed.clone(),
+                },
+            ));
+        }
+        self.owed.clear();
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1655,7 +1675,9 @@ impl Vmm for FakeVmm {
         &self,
         request: Request<vmm::StopRequest>,
     ) -> Result<Response<vmm::Busy>, Status> {
-        self.5.lock().unwrap().push(request.into_inner().grace);
+        let request = request.into_inner();
+        self.0.lock().unwrap().settles(request.disks_undone)?;
+        self.5.lock().unwrap().push(request.grace);
         self.to(machine::Phase::Stopped)
     }
 
@@ -1701,7 +1723,10 @@ impl Vmm for FakeVmm {
         paused
     }
 
-    async fn resume(&self, _: Request<vmm::ResumeRequest>) -> Result<Response<vmm::Busy>, Status> {
+    async fn resume(
+        &self,
+        request: Request<vmm::ResumeRequest>,
+    ) -> Result<Response<vmm::Busy>, Status> {
         if self
             .6
             .refusing_resume
@@ -1721,6 +1746,7 @@ impl Vmm for FakeVmm {
                 held.resumed_not_paused += 1;
                 return Err(Status::failed_precondition("the machine is not paused"));
             }
+            held.settles(request.into_inner().disks_undone)?;
         }
         self.0.lock().unwrap().ran = true;
         self.ran_strictly();
@@ -1800,6 +1826,7 @@ impl Vmm for FakeVmm {
         if let Some(refused) = held.refuses_rewind.clone() {
             return Err(refused);
         }
+        held.owed = request.disks;
         drop(held);
         Ok(Response::new(vmm::Rewound {
             busy: Some(self.busy()?.into_inner()),

@@ -113,7 +113,10 @@ async fn a_machine_by_firmware_stopped_gently_powers_itself_off_and_its_vmm_then
 
     let asked = Instant::now();
     let busy = vmm
-        .stop(StopRequest { grace: Some(GRACE) })
+        .stop(StopRequest {
+            grace: Some(GRACE),
+            ..Default::default()
+        })
         .await
         .unwrap()
         .into_inner();

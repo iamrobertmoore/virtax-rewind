@@ -745,10 +745,12 @@ class AsyncMachines:
 
     async def rewind(self, machine: MachineRef, point: _point.PointRef | None = None) -> Rewound:
         """Puts a running machine back to its latest point where it runs: the same machine, at the same addresses, with
-        the memory, processors and devices it had then. `point`, when given, must be its latest. Every session open to
-        it (a command, its logs, its console, a tunnel) ends with an error, and is to be opened again. Refused
-        (CannotRewind, with why) when one of its disks was written since or another point was taken since: the machine
-        then runs on as it was, unless `why` says otherwise."""
+        the memory, processors, devices and disks it had then: what it wrote to its disks since is undone, up to 1 GiB
+        in all. `point`, when given, must be its latest. Every session open to it (a command, its logs, its console, a
+        tunnel) ends with an error, and is to be opened again. Refused (CannotRewind, with why) when it wrote more to
+        its disks since, when a disk, a net, processors or memory were added to it since, when `point` is not its
+        latest, or when it has none to go back to since it started on its worker, or since that worker did: the machine
+        then runs on as it was, unless `left` says otherwise."""
         request = machine_pb2.RewindRequest(machine=ref(machine, "machine"))
         if point is not None:
             request.point = ref(point, "point")

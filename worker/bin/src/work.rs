@@ -10321,6 +10321,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
     }
 
     async fn order_now(&mut self, order: Steer) -> anyhow::Result<()> {
+        let blocks = self.parts.paths.blocks.clone();
         let running = self
             .running
             .as_mut()
@@ -10331,18 +10332,14 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 .pause(vmm::PauseRequest::default())
                 .await
                 .map_err(refused("pause"))?,
-            Steer::Resume => running
-                .orders
-                .resume(vmm::ResumeRequest {})
+            Steer::Resume => rewind::resumed(&mut running.orders, &blocks)
                 .await
                 .map_err(refused("resume"))?,
-            Steer::Stop { power_button } => running
-                .orders
-                .stop(vmm::StopRequest {
-                    grace: power_button.map(|grace| grace.as_secs_f64()),
-                })
-                .await
-                .map_err(refused("stop"))?,
+            Steer::Stop { power_button } => {
+                rewind::stopped(&mut running.orders, &blocks, power_button)
+                    .await
+                    .map_err(refused("stop"))?
+            }
         };
         running.phase = phase(busy.into_inner().phase)?;
         Ok(())
@@ -11820,7 +11817,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 if was == Phase::Running {
                     let resumed = running
                         .orders
-                        .resume(vmm::ResumeRequest {})
+                        .resume(vmm::ResumeRequest::default())
                         .await
                         .map_err(refused("resume"));
                     if let Err(resume) = resumed {
@@ -12003,7 +12000,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             if was == Phase::Running {
                 let resumed = running
                     .orders
-                    .resume(vmm::ResumeRequest {})
+                    .resume(vmm::ResumeRequest::default())
                     .await
                     .map_err(refused("resume"));
                 if let Err(resume) = resumed {
@@ -12067,17 +12064,14 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 on: node.clone(),
             });
         }
+        let blocks = self.parts.paths.blocks.clone();
         if *kept == Kept::ForCallers
             && let Some(running) = self.running.as_mut()
         {
             let checked = running.library_checked.load(Ordering::Acquire);
-            running.latest = Some(rewind::Latest::of(
-                point,
-                &taken,
-                &held.regions,
-                &frozen,
-                checked,
-            ));
+            let mut latest = rewind::Latest::of(point, &taken, &held.regions, &frozen, checked);
+            latest.learns(&blocks, &found.disks).await;
+            running.latest = Some(latest);
         }
         self.save(&taken);
         self.keep(point, &taken, seen).await;
@@ -13694,6 +13688,7 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 false => orders
                     .stop(vmm::StopRequest {
                         grace: Some(grace.as_secs_f64()),
+                        ..Default::default()
                     })
                     .await
                     .map(|busy| Some(busy.into_inner().phase))

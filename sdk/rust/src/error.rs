@@ -249,6 +249,21 @@ words! {
     }
 }
 
+words! {
+    /// What became of a machine that was not put back to its latest point: [`Conflict::CannotRewind`].
+    Left, "way a rewind leaves a machine" {
+        /// It runs on as it was: nothing of it was changed.
+        Running => "running",
+        /// It is held still, and let run on as soon as it can be: as it was, or from its point when `why` says that it
+        /// was put back.
+        Held => "held",
+        /// It was put back in part and never ran so: it was stopped, and starts again from its disks.
+        Stopped => "stopped",
+        /// A way this build of the SDK does not know.
+        Unknown => "unknown",
+    }
+}
+
 /// The request is wrong in itself: the same request fails again until it is changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -1199,12 +1214,14 @@ pub enum Conflict {
         /// The machine.
         machine: MachineId,
     },
-    /// The machine is not put back to its latest point: it runs on as it was, unless `why` says otherwise.
+    /// The machine is not put back to its latest point: it runs on as it was, unless `left` says otherwise.
     CannotRewind {
         /// The machine.
         machine: MachineId,
         /// Why, in words.
         why: String,
+        /// What became of it.
+        left: Left,
     },
     /// The node's build cannot apply the rules the cluster has agreed to: it is not let in, and asks again once it
     /// runs a build that can.
@@ -1458,9 +1475,10 @@ impl fmt::Display for Conflict {
             Self::KeyTwice { key } => Said::new(self.reason()).field("key", key),
             Self::ExecNameTaken { exec } => Said::new(self.reason()).field("exec", exec),
             Self::NotMoving { machine } => Said::new(self.reason()).field("machine", machine),
-            Self::CannotRewind { machine, why } => Said::new(self.reason())
+            Self::CannotRewind { machine, why, left } => Said::new(self.reason())
                 .field("machine", machine)
-                .field("why", why),
+                .field("why", why)
+                .field("left", left),
             Self::CannotFollow { applies, agreed } => Said::new(self.reason())
                 .field("applies", format!("{}-{}", applies.from, applies.to))
                 .field("agreed", agreed),
@@ -2497,6 +2515,12 @@ fn known(name: &str, bytes: &[u8], sentence: &str) -> Option<Error> {
             Error::Conflict(Conflict::CannotRewind {
                 machine: it.machine.into(),
                 why: it.why,
+                left: match model::cannot_rewind::Left::try_from(it.left) {
+                    Ok(model::cannot_rewind::Left::Running) => Left::Running,
+                    Ok(model::cannot_rewind::Left::Held) => Left::Held,
+                    Ok(model::cannot_rewind::Left::Stopped) => Left::Stopped,
+                    Err(_) => Left::Unknown,
+                },
             })
         }
         "virtax.cluster.CannotFollow" => {

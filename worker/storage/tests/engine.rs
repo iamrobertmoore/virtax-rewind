@@ -1806,7 +1806,7 @@ fn a_volume_undone_reads_as_at_its_latest_freeze_everywhere() {
     disk.write_zeroes(MIB, 3 * 4096).expect("zeroes");
     engine.freeze(&v, first.clone()).expect("freeze");
     let then = everything(&disk);
-    let since = engine.since(&v, u64::MAX).expect("since");
+    let since = engine.since(&v).expect("since");
     assert_eq!((&since.live, since.bytes), (&first, 0));
     assert_eq!(since.top, Some(LayerName::from("v-0")));
 
@@ -1833,21 +1833,37 @@ fn a_volume_undone_reads_as_at_its_latest_freeze_everywhere() {
         }
         let bytes = touched.iter().filter(|touched| **touched).count() as u64 * 512;
         assert!(everything(&disk) != then, "round {round} changed nothing");
-        assert_eq!(engine.since(&v, u64::MAX).expect("since").bytes, bytes);
+        assert_eq!(engine.since(&v).expect("since").bytes, bytes);
         assert!(
             engine.undo(&v, &second, soon()).is_err(),
             "another layer's name"
         );
-        assert_eq!(engine.undo(&v, &first, soon()).expect("undo"), bytes);
+        assert_eq!(engine.undo(&v, &first, soon()).expect("undo").bytes, bytes);
         assert!(everything(&disk) == then, "round {round} is not undone");
-        assert_eq!(engine.undo(&v, &first, soon()).expect("again"), 0);
+        assert_eq!(engine.undo(&v, &first, soon()).expect("again").bytes, 0);
     }
 
     // One given no time undoes nothing, says so, and leaves it to the next.
     disk.write(MIB, &pattern(8, 8192)).expect("a write");
-    assert!(engine.undo(&v, &first, Instant::now()).is_err());
-    assert_eq!(engine.since(&v, u64::MAX).expect("since").bytes, 8192);
-    assert_eq!(engine.undo(&v, &first, soon()).expect("undo"), 8192);
+    let none = engine.undo(&v, &first, Instant::now()).expect("no time");
+    assert_eq!((none.bytes, none.left), (0, 8192));
+    assert_eq!(engine.since(&v).expect("since").bytes, 8192);
+    assert_eq!(engine.undo(&v, &first, soon()).expect("undo").bytes, 8192);
+    assert!(everything(&disk) == then);
+
+    // One given too little undoes a part, and the next goes on from there.
+    disk.write(0, &pattern(11, size as usize)).expect("a write");
+    assert!(engine.read_below(&v, Instant::now()).is_err());
+    engine.read_below(&v, soon()).expect("read");
+    let (mut left, mut within) = (size, Duration::from_micros(200));
+    while left > 0 {
+        let undone = engine.undo(&v, &first, Instant::now() + within);
+        let undone = undone.expect("a part");
+        assert_eq!(undone.bytes + undone.left, left, "it goes on, not again");
+        assert_eq!(engine.since(&v).expect("since").bytes, undone.left);
+        left = undone.left;
+        within *= 2;
+    }
     assert!(everything(&disk) == then);
 
     // Written again and frozen: what the next undo goes back to.
@@ -1859,7 +1875,7 @@ fn a_volume_undone_reads_as_at_its_latest_freeze_everywhere() {
         engine.undo(&v, &first, soon()).is_err(),
         "it was frozen since"
     );
-    assert_eq!(engine.undo(&v, &second, soon()).expect("undo"), MIB);
+    assert_eq!(engine.undo(&v, &second, soon()).expect("undo").bytes, MIB);
     assert!(everything(&disk) == everywhere);
 
     // The pool has the same, for another worker.

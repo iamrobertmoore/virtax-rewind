@@ -36,6 +36,22 @@ impl Runs {
         self.0.insert(start, end);
     }
 
+    fn remove(&mut self, sector: u64, sectors: u64) {
+        let (start, end) = (sector, sector + sectors);
+        while let Some((&from, &to)) = self.0.range(..end).next_back() {
+            if to <= start {
+                break;
+            }
+            self.0.remove(&from);
+            if from < start {
+                self.0.insert(from, start);
+            }
+            if to > end {
+                self.0.insert(end, to);
+            }
+        }
+    }
+
     fn sectors(&self) -> u64 {
         self.0.iter().map(|(from, to)| to - from).sum()
     }
@@ -58,6 +74,13 @@ pub struct Since {
     pub live: LayerName,
     pub top: Option<LayerName>,
     pub bytes: u64,
+}
+
+/// What an undo came to: the bytes it undid, and those left for another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Undone {
+    pub bytes: u64,
+    pub left: u64,
 }
 
 impl Disk {
@@ -84,82 +107,98 @@ impl Disk {
         runs
     }
 
-    /// Reads what lies below all that `runs` names, for `each` of its steps.
+    /// Reads what lies below all that `runs` names, for `each` of its steps,
+    /// until `until`: false when there are steps left then.
     fn below(
         &self,
         chain: &Chain,
         runs: &Runs,
+        until: Instant,
         mut each: impl FnMut(u64, &[u8]) -> Result<(), DiskError>,
-    ) -> Result<(), DiskError> {
+    ) -> Result<bool, DiskError> {
         let below = Chain::new(None, chain.frozen.clone());
         let mut bytes = vec![0; STEP as usize];
         for (at, len) in runs.steps() {
             let bytes = &mut bytes[..len as usize];
+            if Instant::now() >= until {
+                return Ok(false);
+            }
             self.read_of(&below, at, bytes)?;
             each(at, bytes)?;
         }
-        Ok(())
+        Ok(true)
     }
 
-    /// None when it was not done by `until`: nothing is written after.
-    fn undo(&self, chain: &Chain, until: Instant) -> Result<Option<u64>, DiskError> {
+    /// Undoes what it can by `until`, a step at a time: what is undone is
+    /// kept as each step is, so that another goes on from there.
+    fn undo(&self, chain: &Chain, until: Instant) -> Result<Undone, DiskError> {
         // One at a time: what an undo writes must never come after the guest
         // was let run on, and so not after another one said it was done.
         let _one = self.undoing.lock().unwrap_or_else(PoisonError::into_inner);
         let runs = self.since(chain);
-        let mut late = false;
-        self.below(chain, &runs, |at, bytes| {
-            late |= Instant::now() >= until;
-            match bytes.iter().all(|byte| *byte == 0) {
-                _ if late => Ok(()),
-                true => self.write_zeroes(at, bytes.len() as u64),
-                false => self.write(at, bytes),
+        let left = || self.since.lock().unwrap_or_else(PoisonError::into_inner);
+        *left() = Some(Runs(runs.0.clone()));
+        let mut bytes = 0;
+        self.below(chain, &runs, until, |at, was| {
+            let len = was.len() as u64;
+            match was.iter().all(|byte| *byte == 0) {
+                true => self.write_zeroes(at, len)?,
+                false => self.write(at, was)?,
             }
+            if let Some(left) = &mut *left() {
+                left.remove(at / SECTOR, len / SECTOR);
+            }
+            bytes += len;
+            Ok(())
         })?;
-        if late {
-            return Ok(None);
-        }
-        // Only once all of it is: an undo that failed is made whole by
-        // another.
-        *self.since.lock().unwrap_or_else(PoisonError::into_inner) = Some(Runs::default());
-        Ok(Some(runs.sectors() * SECTOR))
+        Ok(Undone {
+            bytes,
+            left: runs.sectors() * SECTOR - bytes,
+        })
     }
 }
 
 impl Engine {
     /// What `volume` has written since its latest freeze, or since that was
-    /// undone last. Unless it is more than `most` bytes, what lies below is
-    /// read, so that this worker's disk has it when it is undone. Changes
-    /// nothing.
-    pub fn since(&self, volume: &VolumeName, most: u64) -> Result<Since, EngineError> {
+    /// undone last. Changes nothing.
+    pub fn since(&self, volume: &VolumeName) -> Result<Since, EngineError> {
         let (disk, chain) = self.writing(volume)?;
         let live = chain
             .live
             .as_ref()
             .ok_or_else(|| EngineError::NoLiveLayer(volume.clone()))?;
-        let runs = disk.since(&chain);
-        let bytes = runs.sectors() * SECTOR;
-        if bytes <= most {
-            disk.below(&chain, &runs, |_, _| Ok(()))
-                .map_err(|error| unread(volume, &error))?;
-        }
         Ok(Since {
             live: live.name.clone(),
             top: chain.frozen.last().map(|layer| layer.name.clone()),
-            bytes,
+            bytes: disk.since(&chain).sectors() * SECTOR,
         })
+    }
+
+    /// Reads what lies below all that `volume` has written since, so that this
+    /// worker's disk has it when it is undone. Fails when it is not all read
+    /// by `until`.
+    pub fn read_below(&self, volume: &VolumeName, until: Instant) -> Result<(), EngineError> {
+        let (disk, chain) = self.writing(volume)?;
+        let runs = disk.since(&chain);
+        let whole = disk
+            .below(&chain, &runs, until, |_, _| Ok(()))
+            .map_err(|error| unread(volume, &error.to_string()))?;
+        match whole {
+            true => Ok(()),
+            false => Err(unread(volume, "it takes too long")),
+        }
     }
 
     /// Undoes what `volume` has written since its latest freeze, which put
     /// `live` on top: it reads as it did then. Its machine is held still.
-    /// Answers how many bytes that was. One that failed, or was not done by
-    /// `until`, may have undone a part; asked again, it undoes the rest.
+    /// What is not undone by `until`, and what one that failed did not come
+    /// to, is left for the next.
     pub fn undo(
         &self,
         volume: &VolumeName,
         live: &LayerName,
         until: Instant,
-    ) -> Result<u64, EngineError> {
+    ) -> Result<Undone, EngineError> {
         let (disk, chain) = self.writing(volume)?;
         match &chain.live {
             Some(now) if now.name == *live => {}
@@ -171,12 +210,9 @@ impl Engine {
             }
             None => return Err(EngineError::NoLiveLayer(volume.clone())),
         }
-        let whole = |why: String| {
-            EngineError::Invalid(format!("volume {volume} is not undone whole: {why}"))
-        };
-        disk.undo(&chain, until)
-            .map_err(|error| whole(error.to_string()))?
-            .ok_or_else(|| whole(String::from("it takes too long")))
+        disk.undo(&chain, until).map_err(|error| {
+            EngineError::Invalid(format!("volume {volume} is not undone whole: {error}"))
+        })
     }
 
     fn writing(
@@ -196,7 +232,7 @@ impl Engine {
     }
 }
 
-fn unread(volume: &VolumeName, error: &DiskError) -> EngineError {
+fn unread(volume: &VolumeName, error: &str) -> EngineError {
     EngineError::Invalid(format!(
         "what lies below the writes of volume {volume} was not read: {error}"
     ))
@@ -216,6 +252,22 @@ mod tests {
         assert_eq!(runs.sectors(), 28);
         runs.add(0, 100);
         assert_eq!(runs.0, BTreeMap::from([(0, 100)]));
+    }
+
+    #[test]
+    fn what_is_taken_out_of_runs_leaves_the_rest() {
+        let mut runs = Runs(BTreeMap::from([(0, 10), (20, 30), (40, 50)]));
+        runs.remove(10, 10);
+        assert_eq!(runs.sectors(), 30, "nothing of it is there");
+        runs.remove(4, 2);
+        assert_eq!(
+            runs.0,
+            BTreeMap::from([(0, 4), (6, 10), (20, 30), (40, 50)])
+        );
+        runs.remove(8, 37);
+        assert_eq!(runs.0, BTreeMap::from([(0, 4), (6, 8), (45, 50)]));
+        runs.remove(0, 60);
+        assert_eq!(runs.sectors(), 0);
     }
 
     #[test]

@@ -18,8 +18,8 @@ service Storage {
   // before answers Unimplemented.
   rpc Written(WrittenRequest) returns (WrittenAnswer);
   // Undoes what these volumes wrote since they were last frozen: each reads
-  // as it did then. The asker holds the machine that writes them still. One
-  // that failed may have undone a part; asked again, it undoes the rest.
+  // as it did then. The asker holds the machine that writes them still. What
+  // one leaves, for want of time or because it failed, the next goes on with.
   rpc Undo(UndoRequest) returns (UndoAnswer);
 }
 
@@ -37,9 +37,11 @@ message ServingAnswer {
 
 message WrittenRequest {
   repeated string volumes = 1;
-  // A volume that wrote more bytes than this is not undone: nothing below is
-  // read for it.
+  // Volumes that wrote more bytes than this in all are not undone: nothing
+  // below is read for them.
   uint64 most = 2;
+  // It fails when what lies below is not read after this long.
+  uint64 within_ms = 3;
 }
 
 message WrittenAnswer {
@@ -63,12 +65,14 @@ message UndoRequest {
     string live = 2;
   }
   repeated Volume volumes = 1;
-  // It gives up after this long, and writes nothing after.
+  // It stops after this long, and writes nothing after.
   uint64 within_ms = 2;
 }
 
 message UndoAnswer {
+  // What it undid, and what is left to undo.
   uint64 bytes = 1;
+  uint64 left = 2;
 }
 
 message AnyLayer {

@@ -1028,21 +1028,23 @@ async fn a_machine_is_put_back_by_its_own_layer_and_whole_or_never_runs_on() {
 /// memory says is mapped after every rewind: no processor goes on with a
 /// translation from after the point. Nothing in memory or in a processor's
 /// state shows one, and it is seldom there to see: KVM forgets them all when a
-/// processor runs on another of the host's than it last did. So a machine of
-/// one processor stays on one of the host's here, and the same rewinds are
-/// made with them left as they are, which the program must find.
+/// processor runs on another of the host's than it last did, or its state is
+/// put back from there. So all of this stays on one of the host's, and the
+/// same rewinds are made with them left as they are, which the program must
+/// find.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "boots a machine: needs root, KVM, the host module, cc, VIRTAX_TRY_KERNEL, VIRTAX_TRY_ROOT and VIRTAX_TRY_TAP (10.99.0.1/24)"]
 async fn no_processor_reads_through_page_tables_of_the_time_given_up() {
     virtax_program::logs();
     let rounds = number("VIRTAX_TRY_ROUNDS", 1000);
+    let cpus = number("VIRTAX_TRY_CPUS", 1);
     let pinned = Command::new("taskset")
         .args(["-a", "-c", "-p", "1", &std::process::id().to_string()])
         .stdout(std::process::Stdio::null())
         .status()
         .expect("taskset runs");
     assert!(pinned.success());
-    let bed = Bed::of(1).await;
+    let bed = Bed::of(cpus).await;
     let (vm, console, region) = bed.booted().await;
     let built = remaps();
     for (at, part) in built.chunks(256).enumerate() {
@@ -1059,7 +1061,9 @@ async fn no_processor_reads_through_page_tables_of_the_time_given_up() {
         .answer(
             &vm,
             "remaps",
-            "chmod +x /tmp/remaps; { /tmp/remaps & } >/dev/null 2>&1; until [ -e /tmp/remapped ]; do sleep 0.1; done; echo up",
+            &format!(
+                "chmod +x /tmp/remaps; {{ /tmp/remaps & }} >/dev/null 2>&1; until [ $(ls /tmp/remapped-* | wc -l) = {cpus} ]; do sleep 0.1; done 2>/dev/null; echo up"
+            ),
         )
         .await;
     assert_eq!(up, "up");
@@ -1091,9 +1095,11 @@ async fn no_processor_reads_through_page_tables_of_the_time_given_up() {
     }
     leave(Undone::Nothing, 0);
     println!(
-        "virtax-try: wrong reads in {rounds} rewinds each, by what was left undone: {stale:?}"
+        "virtax-try: wrong reads in {rounds} rewinds each of {cpus} processors, by what was left undone: {stale:?}"
     );
     assert_eq!(stale["Nothing"], 0);
+    // Machines of 2 and 4 processors had none left to see either way, on hosts
+    // that are virtual machines themselves: theirs are said, not demanded.
     // Of two AMD processors tried, one reads as many as an Intel one with its
     // translations left, and an EPYC 9V74 read none: so on AMD they are said,
     // and only on Intel must there be some.
@@ -1101,7 +1107,7 @@ async fn no_processor_reads_through_page_tables_of_the_time_given_up() {
         .expect("the processors are told")
         .contains("GenuineIntel");
     assert!(
-        !intel || stale["Translations"] > 0,
+        !intel || cpus > 1 || stale["Translations"] > 0,
         "the program sees none left"
     );
     tokio::task::block_in_place(|| drop(vm));

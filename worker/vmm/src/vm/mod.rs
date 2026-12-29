@@ -1909,14 +1909,14 @@ impl Vm {
             return Err(lost);
         }
         if self.rewound.load(std::sync::atomic::Ordering::SeqCst) {
-            match self.tell_rewound() {
-                Ok(()) => self
-                    .rewound
-                    .store(false, std::sync::atomic::Ordering::SeqCst),
-                Err(error) => tracing::warn!(
-                    "the machine runs on from its point without being told: {error:#}"
-                ),
+            // As at a start from a point: one not told would draw the random
+            // numbers it drew before.
+            if let Err(error) = self.tell_rewound() {
+                self.maker.joins.hold();
+                return Err(vec![format!("of the machine itself: {error:#}")]);
             }
+            self.rewound
+                .store(false, std::sync::atomic::Ordering::SeqCst);
         } else if self.kernel
             && let Err(error) = self.tell_resumed()
         {

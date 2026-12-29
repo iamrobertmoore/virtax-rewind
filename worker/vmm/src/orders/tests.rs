@@ -536,7 +536,7 @@ async fn a_stop_or_start_in_the_instant_a_machine_ends_itself_waits_until_its_di
     let stopping = orders.clone();
     let stopped = tokio::spawn(async move {
         stopping
-            .stop(Request::new(crate::proto::StopRequest { grace: None }))
+            .stop(Request::new(crate::proto::StopRequest::default()))
             .await
     });
     let starting = orders.clone();
@@ -633,7 +633,7 @@ async fn a_panic_while_a_machine_that_ended_itself_is_let_go_leaves_it_stopped_a
     let stopping = orders.clone();
     let stopped = tokio::spawn(async move {
         stopping
-            .stop(Request::new(crate::proto::StopRequest { grace: None }))
+            .stop(Request::new(crate::proto::StopRequest::default()))
             .await
     });
     tokio::time::sleep(Duration::from_millis(200)).await;

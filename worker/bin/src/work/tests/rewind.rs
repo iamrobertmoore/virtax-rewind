@@ -16,12 +16,16 @@ struct Disks {
     /// ones it fails.
     undone: Arc<AtomicUsize>,
     failing: Arc<AtomicUsize>,
+    /// The most it undoes when asked once; all of it when 0.
+    at_once: Arc<AtomicU64>,
     /// How long each answer takes it.
     slow_ms: Arc<AtomicU64>,
     /// How many times they were frozen again.
     frozen: Arc<AtomicUsize>,
     /// It takes the question and never answers.
     silent: Arc<AtomicBool>,
+    /// Whether the layer below was merged into another.
+    merged: Arc<AtomicBool>,
 }
 
 #[tonic::async_trait]
@@ -43,7 +47,10 @@ impl virtax_storage::storage_server::Storage for Disks {
                 .map(|volume| virtax_storage::written_answer::Volume {
                     volume,
                     live: format!("live{frozen}"),
-                    top: "top".into(),
+                    top: match self.merged.load(Ordering::SeqCst) {
+                        true => "another".into(),
+                        false => "top".into(),
+                    },
                     bytes: self.written.load(Ordering::SeqCst),
                 })
                 .collect(),
@@ -71,9 +78,16 @@ impl virtax_storage::storage_server::Storage for Disks {
             });
         match fails {
             Ok(_) => Err(Status::unavailable("a write failed")),
-            Err(_) => Ok(Response::new(virtax_storage::UndoAnswer {
-                bytes: self.written.swap(0, Ordering::SeqCst),
-            })),
+            Err(_) => {
+                let written = self.written.load(Ordering::SeqCst);
+                let bytes = match self.at_once.load(Ordering::SeqCst) {
+                    0 => written,
+                    most => most.min(written),
+                };
+                let left = written - bytes;
+                self.written.store(left, Ordering::SeqCst);
+                Ok(Response::new(virtax_storage::UndoAnswer { bytes, left }))
+            }
         }
     }
 }
@@ -91,7 +105,49 @@ struct Bed {
     asks: Asks,
     disks: Disks,
     stop: CancellationToken,
-    _directory: tempfile::TempDir,
+    /// The worker, and what ends it alone.
+    working: tokio::task::JoinHandle<anyhow::Result<()>>,
+    leave: CancellationToken,
+    directory: tempfile::TempDir,
+}
+
+/// Starts a worker on what is in `directory`.
+fn work(
+    directory: &std::path::Path,
+    local: &Arc<Local>,
+    processes: &Arc<FakeProcesses>,
+) -> (
+    Asks,
+    tokio::task::JoinHandle<anyhow::Result<()>>,
+    CancellationToken,
+) {
+    let (peers, asked) = crate::peers::peers();
+    let worker = Worker::new(Parts {
+        cluster: local.clone(),
+        link: Link::open(directory.join("link.sock"), local.clone()),
+        memory: Arc::new(FakeMemory::default()),
+        processes: processes.clone(),
+        paths: Paths {
+            vmm: "virtax-vmm".into(),
+            vmms: directory.join("vmm"),
+            blocks: directory.join("blocks.sock"),
+            held: directory.join("held.json"),
+            taps: "vx".into(),
+        },
+        spare: 1,
+        sockets: Sockets::default(),
+        maker: Some(Arc::new(FakeMaker)),
+        network: None,
+        nets: nets(),
+    })
+    .unwrap()
+    .answering(asked);
+    let leave = CancellationToken::new();
+    (
+        peers.asks(),
+        tokio::spawn(worker.work(leave.clone())),
+        leave,
+    )
 }
 
 impl Bed {
@@ -145,28 +201,7 @@ impl Bed {
             .await
         });
         let processes = Arc::new(FakeProcesses::default());
-        let (peers, asked) = crate::peers::peers();
-        let worker = Worker::new(Parts {
-            cluster: local.clone(),
-            link: Link::open(link_at, local.clone()),
-            memory: Arc::new(FakeMemory::default()),
-            processes: processes.clone(),
-            paths: Paths {
-                vmm: "virtax-vmm".into(),
-                vmms: directory.path().join("vmm"),
-                blocks,
-                held: directory.path().join("held.json"),
-                taps: "vx".into(),
-            },
-            spare: 1,
-            sockets: Sockets::default(),
-            maker: Some(Arc::new(FakeMaker)),
-            network: None,
-            nets: nets(),
-        })
-        .unwrap()
-        .answering(asked);
-        tokio::spawn(worker.work(stop.clone()));
+        let (asks, working, leave) = work(directory.path(), &local, &processes);
         want(
             &local,
             Want::Make {
@@ -209,11 +244,32 @@ impl Bed {
         Self {
             local,
             processes,
-            asks: peers.asks(),
+            asks,
             disks,
             stop,
-            _directory: directory,
+            working,
+            leave,
+            directory,
         }
+    }
+
+    /// Ends the worker and starts another, as an update of it does: the
+    /// machines' vmms stay.
+    async fn starts_another_worker(&mut self) {
+        self.leave.cancel();
+        (&mut self.working).await.unwrap().unwrap();
+        (self.asks, self.working, self.leave) =
+            work(self.directory.path(), &self.local, &self.processes);
+    }
+
+    async fn runs_soon(&self) {
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while !self.runs() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("it runs on");
     }
 
     async fn capture(&self, point: &str) {
@@ -280,6 +336,7 @@ impl Bed {
 impl Drop for Bed {
     fn drop(&mut self) {
         self.stop.cancel();
+        self.leave.cancel();
     }
 }
 
@@ -366,28 +423,82 @@ async fn a_machine_that_wrote_too_much_to_its_disk_runs_on_as_it_was() {
     assert_eq!(bed.disks.undone.load(Ordering::SeqCst), 0);
 }
 
-/// Memory of the point on a disk that is not of the point never runs.
+/// A large undo is asked for again for as long as some of it is left.
 #[tokio::test]
-async fn a_machine_whose_disk_is_not_undone_never_runs_on() {
+async fn a_disk_is_undone_a_part_at_a_time() {
+    let bed = Bed::running().await;
+    bed.capture("p").await;
+    bed.disks.written.store(10 * MIB, Ordering::SeqCst);
+    bed.disks.at_once.store(MIB, Ordering::SeqCst);
+    bed.rewind(None).await.unwrap();
+    assert_eq!(bed.disks.undone.load(Ordering::SeqCst), 10);
+    assert!(bed.runs());
+}
+
+/// Memory of the point on a disk that is not of the point never runs: the
+/// machine is held, in the vmm it was put back in, until its disk is undone.
+#[tokio::test]
+async fn a_machine_whose_disk_is_not_undone_is_held_until_it_is() {
     let bed = Bed::running().await;
     bed.capture("p").await;
     bed.rewind(None).await.unwrap();
     bed.vmm(|held| held.ran = false);
     bed.disks.written.store(4096, Ordering::SeqCst);
-    bed.disks.failing.store(2, Ordering::SeqCst);
-    let refused = why(bed.rewind(None).await);
-    assert!(refused.contains("its disks only in part"), "{refused}");
-    let ran = bed
-        .processes
-        .running
-        .lock()
-        .unwrap()
-        .values()
-        .any(|(_, vmm)| {
-            let held = vmm.0.lock().unwrap();
-            held.rewinds.len() == 2 && held.ran
-        });
-    assert!(!ran, "what was put back in part does not run");
+    bed.disks.failing.store(usize::MAX, Ordering::SeqCst);
+    let held = bed.rewind(None).await;
+    let Err(NotRewound::Held(why)) = held else {
+        panic!("it is held, not {held:?}");
+    };
+    assert!(why.contains("put back to its point p"), "{why}");
+    assert!(why.contains("a write failed"), "{why}");
+    assert!(
+        !bed.vmm(|held| held.ran),
+        "not on a disk of after the point"
+    );
+    bed.disks.failing.store(0, Ordering::SeqCst);
+    bed.runs_soon().await;
+    assert_eq!(bed.disks.written.load(Ordering::SeqCst), 0);
+    assert_eq!(bed.vmm(|held| held.rewinds.len()), 2);
+    // And goes back to the same point again.
+    bed.rewind(Some("p")).await.unwrap();
+}
+
+/// The worker ends between the two: the next one finds a machine whose memory
+/// is of the point and whose disk is not, and undoes that before it runs.
+#[tokio::test]
+async fn a_worker_started_after_a_rewind_ends_it() {
+    let mut bed = Bed::running().await;
+    bed.capture("p").await;
+    bed.rewind(None).await.unwrap();
+    bed.vmm(|held| held.ran = false);
+    bed.disks.written.store(4096, Ordering::SeqCst);
+    bed.disks.failing.store(usize::MAX, Ordering::SeqCst);
+    assert!(matches!(bed.rewind(None).await, Err(NotRewound::Held(_))));
+    bed.starts_another_worker().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !bed.vmm(|held| held.ran),
+        "not on a disk of after the point"
+    );
+    bed.disks.failing.store(0, Ordering::SeqCst);
+    bed.runs_soon().await;
+    assert_eq!(bed.disks.written.load(Ordering::SeqCst), 0);
+}
+
+/// The layer its disk writes to is learnt at the point: the one below may be
+/// merged into another before the first rewind.
+#[tokio::test]
+async fn a_disk_whose_layers_are_merged_after_the_point_is_undone() {
+    let bed = Bed::running().await;
+    bed.capture("p").await;
+    assert!(matches!(
+        bed.rewind(Some("q")).await,
+        Err(NotRewound::Refused(_))
+    ));
+    bed.disks.merged.store(true, Ordering::SeqCst);
+    bed.disks.written.store(4096, Ordering::SeqCst);
+    bed.rewind(None).await.unwrap();
+    assert_eq!(bed.disks.undone.load(Ordering::SeqCst), 1);
 }
 
 /// A caller told that the turn did not come never sees its machine go back
@@ -408,7 +519,7 @@ async fn a_rewind_nobody_waits_for_never_happens() {
 
     bed.disks.written.store(4096, Ordering::SeqCst);
     bed.disks.slow_ms.store(400, Ordering::SeqCst);
-    bed.rewind_within(None, Duration::from_millis(600))
+    bed.rewind_within(None, Duration::from_millis(1000))
         .await
         .expect("begun before its caller would have gone");
     assert_eq!(bed.vmm(|held| held.rewinds.len()), 3);
@@ -471,8 +582,11 @@ async fn a_machine_put_back_in_part_never_runs_on() {
             },
         ));
     });
-    let refused = why(bed.rewind(None).await);
-    assert!(refused.contains("it was stopped"), "{refused}");
+    let stopped = bed.rewind(None).await;
+    assert!(
+        matches!(&stopped, Err(NotRewound::Stopped(why)) if why.contains("it was stopped")),
+        "{stopped:?}"
+    );
     let ran = bed
         .processes
         .running
@@ -537,7 +651,9 @@ async fn a_machine_put_back_that_does_not_run_on_yet_is_said_to_be_put_back() {
     bed.rewind(None).await.unwrap();
     let refusing = &bed.processes.starts.refusing_resume;
     refusing.store(true, Ordering::SeqCst);
-    let said = why(bed.rewind(None).await);
+    let Err(NotRewound::Held(said)) = bed.rewind(None).await else {
+        panic!("it is held");
+    };
     assert!(
         said.contains("was put back to its point p all the same"),
         "{said}"

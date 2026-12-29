@@ -100,3 +100,19 @@ def test_a_failure_is_shown_as_the_api_said_it_and_printed_whole() -> None:
     assert isinstance(error.failure, virtax.Unrecognized)
     assert str(error) == "no such disk"
     assert repr(error) == "Missing(Unrecognized(name=None, fields={}), reason='no such disk')"
+
+
+def test_a_rewind_not_made_says_what_became_of_the_machine() -> None:
+    name = "virtax.machine.CannotRewind"
+    message_type = _status._message_type(name)
+    assert message_type is not None
+    # A value a newer cluster sends is given as its number.
+    for left, word in enumerate(("running", "held", "stopped", "3")):
+        status = _status._status_type()()
+        packed = status.details.add()  # type: ignore[attr-defined]
+        packed.Pack(cast(Any, message_type)(machine="mch_1", why="it is moving", left=left))
+        packed.type_url = f"type.googleapis.com/{name}"
+        trailers = ((_status.DETAILS, status.SerializeToString()),)
+        failure = _status.failure_of(grpc.StatusCode.FAILED_PRECONDITION, "said", trailers).failure
+        assert isinstance(failure, virtax.CannotRewind)
+        assert (failure.machine, failure.why, failure.left) == ("mch_1", "it is moving", word)

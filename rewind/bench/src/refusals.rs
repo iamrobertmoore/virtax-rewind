@@ -11,21 +11,24 @@ use crate::bed::{Bed, Root, ran, until};
 
 const MARK: &str = "/run/of-a-refusal";
 
+/// Each is to be refused: one that is not ends the whole with an error.
+const CASES: [Case; 8] = [
+    Case::NoPoint,
+    Case::AnOlderPoint,
+    Case::TooMuchWritten,
+    Case::ADiskSince,
+    Case::ANetSince,
+    Case::ProcessorsSince,
+    Case::MemorySince,
+    Case::Stopped,
+];
+
 pub async fn refusals() -> Result<serde_json::Value> {
     let mut said = Vec::new();
     // With room for one more processor and more memory.
     let most = Most::new().cpus(3).memory(Bytes::gib(2));
     let size = Size::new(2, Bytes::gib(1)).most(most);
-    for case in [
-        Case::NoPoint,
-        Case::AnOlderPoint,
-        Case::TooMuchWritten,
-        Case::ADiskSince,
-        Case::ANetSince,
-        Case::ProcessorsSince,
-        Case::MemorySince,
-        Case::Stopped,
-    ] {
+    for case in CASES {
         let root = match case {
             Case::TooMuchWritten => Root::OnDisk,
             _ => Root::InMemory,
@@ -39,7 +42,7 @@ pub async fn refusals() -> Result<serde_json::Value> {
         eprintln!("{case:?}: {why}");
         said.push(serde_json::json!({ "case": format!("{case:?}"), "why": why }));
     }
-    Ok(serde_json::json!({ "refused": said.len(), "of": said.len(), "cases": said }))
+    Ok(serde_json::json!({ "refused": said.len(), "of": CASES.len(), "cases": said }))
 }
 
 #[derive(Clone, Copy, Debug)]

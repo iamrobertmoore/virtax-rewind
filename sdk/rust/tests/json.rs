@@ -377,6 +377,43 @@ async fn a_failure_is_its_class_its_sentence_and_its_fields() {
 }
 
 #[tokio::test]
+async fn a_machine_not_put_back_says_what_became_of_it() {
+    let (fake, client) = Fake::start().await;
+    for (left, word) in [
+        (model::cannot_rewind::Left::Running.into(), "running"),
+        (model::cannot_rewind::Left::Held.into(), "held"),
+        (model::cannot_rewind::Left::Stopped.into(), "stopped"),
+        (99, "unknown"),
+    ] {
+        fake.fail(
+            "Machine.Rewind",
+            fake::failure(
+                tonic::Code::FailedPrecondition,
+                "the machine is not put back to its latest point: it wrote 1500 MiB to its disks since, and at most 1024 are undone",
+                "virtax.machine.CannotRewind",
+                model::CannotRewind {
+                    machine: "mch_1".into(),
+                    why: "it wrote 1500 MiB to its disks since, and at most 1024 are undone".into(),
+                    left,
+                }
+                .encode_to_vec(),
+            ),
+        );
+        let error = client.machine("mch_1").rewind().await.unwrap_err();
+        assert_eq!(
+            serde_json::to_value(&error).unwrap(),
+            serde_json::json!({
+                "failure": "conflict",
+                "reason": "the machine is not put back to its latest point",
+                "machine": "mch_1",
+                "why": "it wrote 1500 MiB to its disks since, and at most 1024 are undone",
+                "left": word,
+            })
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_number_that_is_not_a_port_comes_back_as_it_was_asked() {
     let (fake, client) = Fake::start().await;
     let refused = |port: Option<u32>, ports: Option<model::PortRange>| {

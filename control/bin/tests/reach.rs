@@ -23,6 +23,7 @@ use virtax_control_api::inside::inside_client::InsideClient;
 use virtax_control_api::machine::machine_client::MachineClient;
 use virtax_control_api::{cluster, disk, fs, inside, machine};
 use virtax_init_proto::{files, init};
+use virtax_machine::proto::cannot_rewind::Left;
 use virtax_machine::proto::{FromOci, Inside, Phase, Run, Size, Start, start};
 use virtax_program::testing::{Running, tcp};
 
@@ -36,6 +37,21 @@ use worker::{CallRequest, Chunk, ConsoleRequest, call_request, console_request};
 type Pieces = Pin<Box<dyn Stream<Item = Result<Chunk, Status>> + Send>>;
 
 struct Fake;
+
+/// Why the fake worker does not put a machine back, and what became of it, by
+/// the point asked for.
+const NOT_REWOUND: [(&str, &str, Left); 2] = [
+    (
+        "written",
+        "it wrote 1500 MiB to its disks since, and at most 1024 are undone",
+        Left::Running,
+    ),
+    (
+        "held",
+        "it was held and does not run on yet: its vmm does not answer; it is tried again",
+        Left::Held,
+    ),
+];
 
 /// How the streams of the fake worker's writes and commands' input ended:
 /// where their sender ended them (whole), or not (failed).
@@ -151,14 +167,18 @@ impl Reach for Fake {
         request: Request<worker::RewindRequest>,
     ) -> Result<Response<worker::RewindAnswer>, Status> {
         let request = request.into_inner();
-        if request.point.as_deref() == Some("written") {
+        if let Some((_, why, left)) = NOT_REWOUND
+            .into_iter()
+            .find(|(point, ..)| request.point.as_deref() == Some(*point))
+        {
             return Err(virtax_program::failure(
                 Code::FailedPrecondition,
-                "the machine is not put back to its latest point: its disk was written",
+                format!("the machine is not put back to its latest point: {why}"),
                 "virtax.machine.CannotRewind",
                 &virtax_machine::proto::CannotRewind {
                     machine: request.machine,
-                    why: String::from("its disk was written"),
+                    why: String::from(why),
+                    left: left.into(),
                 },
             ));
         }
@@ -551,23 +571,28 @@ async fn files_and_the_console_reach_a_machine_through_its_worker() {
                 held_still: 1234
             }
         );
-        let written = machines
-            .rewind(machine::RewindRequest {
-                machine: placed.id.clone(),
-                point: Some(String::from("written")),
-            })
-            .await
-            .unwrap_err();
-        assert_eq!(written.code(), Code::FailedPrecondition, "{written:?}");
-        assert_eq!(
-            virtax_program::failure_detail::<virtax_machine::proto::CannotRewind>(
-                &written,
-                "virtax.machine.CannotRewind"
-            )
-            .map(|cannot| cannot.why),
-            Some(String::from("its disk was written")),
-            "what the worker refuses a rewind with reaches the caller as it said it"
-        );
+        for (point, why, left) in NOT_REWOUND {
+            let refused = machines
+                .rewind(machine::RewindRequest {
+                    machine: placed.id.clone(),
+                    point: Some(String::from(point)),
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(refused.code(), Code::FailedPrecondition, "{refused:?}");
+            assert_eq!(
+                virtax_program::failure_detail::<virtax_machine::proto::CannotRewind>(
+                    &refused,
+                    "virtax.machine.CannotRewind"
+                ),
+                Some(virtax_machine::proto::CannotRewind {
+                    machine: placed.id.clone(),
+                    why: String::from(why),
+                    left: left.into(),
+                }),
+                "what the worker refuses a rewind with reaches the caller as it said it"
+            );
+        }
 
         let not_given = |field: &str, refused: Status| {
             assert_eq!(

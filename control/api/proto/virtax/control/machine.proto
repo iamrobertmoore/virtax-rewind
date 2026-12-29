@@ -21,8 +21,11 @@ service Machine {
   rpc Capture(CaptureRequest) returns (virtax.machine.Point);
   // Puts a running machine back to its latest point where it runs: the same
   // machine, on the same worker, at the same addresses, with the memory,
-  // processors and devices it had then. Refused, with nothing changed, when
-  // one of its disks was written since.
+  // processors, devices and disks it had then: what it wrote to its disks
+  // since is undone, up to 1 GiB in all. Refused, with nothing changed, when
+  // it wrote more, when a disk, a net, processors or memory were added to it
+  // since, when the point named is not its latest, and when it has none to go
+  // back to since it started on its worker, or since that worker did.
   rpc Rewind(RewindRequest) returns (RewindAnswer);
   rpc Move(MoveRequest) returns (virtax.cluster.Placed);
   rpc Back(BackRequest) returns (virtax.cluster.Placed);

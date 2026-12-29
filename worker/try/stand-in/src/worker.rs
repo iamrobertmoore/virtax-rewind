@@ -537,7 +537,7 @@ impl Worker {
         let (saved, save, frozen) = match still {
             Ok(still) => still,
             Err(error) => {
-                if let Err(status) = held.vmm.orders.resume(vmm::ResumeRequest {}).await {
+                if let Err(status) = held.vmm.orders.resume(vmm::ResumeRequest::default()).await {
                     tracing::error!(%id, %status, "the machine stays paused");
                 }
                 return Err(error);
@@ -574,7 +574,7 @@ impl Worker {
             (Ok(()), Kept::ForCallers) | (Err(_), _) => {
                 held.vmm
                     .orders
-                    .resume(vmm::ResumeRequest {})
+                    .resume(vmm::ResumeRequest::default())
                     .await
                     .map_err(status("resume"))?;
                 Some(since.elapsed())
@@ -1054,7 +1054,7 @@ impl Worker {
                 .vmm
                 .orders
                 .clone()
-                .stop(vmm::StopRequest { grace: None })
+                .stop(vmm::StopRequest::default())
                 .await;
             if let Err(status) = stopped {
                 tracing::warn!(%id, %status, "the vmm did not stop the machine");

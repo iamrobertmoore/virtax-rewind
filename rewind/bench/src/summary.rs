@@ -93,24 +93,15 @@ pub fn parts(results: &Path) -> Result<Vec<(&'static str, String)>> {
 
 fn headline(results: &Results) -> Result<String> {
     let one = results.read("rates-1-at-once")?;
+    let stock = results.read("rates-stock")?;
     Ok(format!(
-        "**{} ms** to put a running machine back, against {} ms to make a new one from the same point. \
-         With a command that writes {} MiB after every reset, reset and work take **{} ms** against {} ms. \
-         One after the other that is **{} a second** against {}, or {} if removing the used machine took no time.\n",
+        "**{} ms** to put a running machine back, against {} ms to make a new one from the same point ({} ms on virtax as released). \
+         With the same command run after each reset, that is **{} resets a second** against {}.\n",
         short(number(&one, "/rewind/reset_ms/median")?),
         short(number(&one, "/start_from_a_point/reset_ms/median")?),
-        number(&one, "/work/writes_mib")?,
-        short(number(&one, "/rewind/reset_and_work_ms/median")?),
-        short(number(
-            &one,
-            "/start_from_a_point/reset_and_work_ms/median"
-        )?),
+        short(number(&stock, "/start_from_a_point/reset_ms/median")?),
         short(number(&one, "/rewind/per_second")?),
         short(number(&one, "/start_from_a_point/per_second")?),
-        short(number(
-            &one,
-            "/start_from_a_point/per_second_were_removal_free"
-        )?),
     ))
 }
 
@@ -313,7 +304,7 @@ fn checks(results: &Results) -> Result<String> {
     let wrong: Value = serde_json::from_str(&wrong).context("the wrong reads are no JSON")?;
     writeln!(
         said,
-        "| Reads through page tables of the time given up, in 1,000 rewinds | {}, and {} without the fix described below | `translations.txt` |",
+        "| Reads through page tables of the time given up, in 1,000 rewinds | {}, and {} without the fix described above | `translations.txt` |",
         number(&wrong, "/Nothing")?,
         number(&wrong, "/Translations")?,
     )?;

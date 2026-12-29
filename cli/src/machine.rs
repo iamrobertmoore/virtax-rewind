@@ -61,7 +61,7 @@ pub enum Machine {
     #[command(about = "Bring back a machine that was moved to a worker which has not run it")]
     Back(Back),
     #[command(
-        about = "Put a running machine back to its latest point where it runs, with the memory it had then"
+        about = "Put a running machine back to its latest point where it runs, with the memory and disks it had then"
     )]
     Rewind(Rewind),
     #[command(about = "Change how many processors and how much memory a running machine has")]

@@ -45,6 +45,7 @@ __all__ = [
     "CannotFollow",
     "CannotProveWildcard",
     "CannotRewind",
+    "CannotRewindLeft",
     "CertificateInUse",
     "CertificateRefused",
     "Closed",
@@ -210,6 +211,7 @@ __all__ = [
 OverLimitWhat = Literal["name", "labels", "key", "value", "tags", "tag", "rules", "from", "names", "targets", "what"]
 RuleNotReadWhat = Literal["action", "to", "protocol", "ports"]
 NoTargetsMissing = Literal["unspecified", "import", "export"]
+CannotRewindLeft = Literal["running", "held", "stopped"]
 
 
 class Failure:
@@ -290,11 +292,15 @@ class CannotFollow(ConflictFailure):
 
 @dataclass(frozen=True, slots=True)
 class CannotRewind(ConflictFailure):
-    """The machine is not put back to its latest point: it runs on as it was, unless `why` says otherwise."""
+    """The machine is not put back to its latest point: it runs on as it was, unless `left` says otherwise."""
 
     names: ClassVar[tuple[str, ...]] = ("virtax.machine.CannotRewind",)
     machine: MachineId
     why: str
+    left: CannotRewindLeft
+    """What became of it: "running", it runs on as it was, nothing of it changed; "held", it is held still and let run
+    on as soon as it can be, from its point when `why` says that it was put back; "stopped", it was put back in part
+    and never ran so, and starts again from its disks."""
 
 
 @dataclass(frozen=True, slots=True)

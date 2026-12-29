@@ -127,8 +127,14 @@ pub enum NotRewound {
     /// Its turn did not come while its caller waited: it was not put back,
     /// and is not after.
     Late,
-    /// It runs on as it was, unless the words say otherwise.
+    /// It runs on as it was.
     Refused(String),
+    /// It is held still, put back or as it was, and let run on as soon as it
+    /// can be.
+    Held(String),
+    /// It was put back in part, and stopped: it starts again from its disks,
+    /// which are as they were.
+    Stopped(String),
 }
 
 /// What one call of a round's pages came to here.

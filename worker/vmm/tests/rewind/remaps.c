@@ -2,14 +2,15 @@
  * one set of pages, then to another, over and over, and reads them all the
  * time in between: what it reads must be of the set its own memory says is
  * mapped. On a processor put back with the translations it had kept from
- * after the point it reads the other set.
+ * after the point it reads the other set. One of it runs on each processor.
  *
- * It makes /tmp/remapped once it is under way. At the first wrong read it
+ * Each makes /tmp/remapped- and its processor's number once it is under way. At the first wrong read it
  * says so on the console, which no rewind undoes, and ends. */
 
 #define PAGES 64
 #define PAGE 4096L
 #define READS 400
+#define MOST 8
 
 typedef unsigned long word;
 
@@ -26,7 +27,16 @@ static long call(long n, long a, long b, long c, long d, long e, long f)
 	return answer;
 }
 
-enum { WRITE = 1, OPEN = 2, MMAP = 9, EXIT = 60, FTRUNCATE = 77, MEMFD = 319 };
+enum {
+	WRITE = 1,
+	OPEN = 2,
+	MMAP = 9,
+	FORK = 57,
+	EXIT = 60,
+	FTRUNCATE = 77,
+	SETAFFINITY = 203,
+	MEMFD = 319
+};
 
 static volatile word set;
 
@@ -36,8 +46,23 @@ static void say(const char *path, const char *what, long length)
 	call(WRITE, file, (long)what, length, 0, 0, 0);
 }
 
+/* Runs on the processor of that number alone, or ends where there is none. */
+static void stays(long processor)
+{
+	word only = 1UL << processor;
+	if (call(SETAFFINITY, 0, sizeof only, (long)&only, 0, 0, 0) != 0)
+		call(EXIT, 0, 0, 0, 0, 0, 0);
+}
+
 void _start(void)
 {
+	char remapped[] = "/tmp/remapped-0";
+	long processor = MOST - 1;
+	while (processor > 0 && call(FORK, 0, 0, 0, 0, 0, 0) != 0)
+		processor--;
+	stays(processor);
+	remapped[sizeof remapped - 2] += processor;
+
 	long file = call(MEMFD, (long)"sets", 0, 0, 0, 0, 0);
 	call(FTRUNCATE, file, 2 * PAGES * PAGE, 0, 0, 0, 0);
 	word *all = (word *)call(MMAP, 0, 2 * PAGES * PAGE, 3, 1, file, 0);
@@ -56,6 +81,6 @@ void _start(void)
 					call(EXIT, 1, 0, 0, 0, 0, 0);
 				}
 		if (round == 100)
-			say("/tmp/remapped", "x\n", 2);
+			say(remapped, "x\n", 2);
 	}
 }

@@ -12,7 +12,7 @@ on:
 permissions: {}
 
 env:
-  CRATES: -p virtax-host-module -p virtax-vmm -p virtax-storage -p virtax-worker -p virtax-control -p virtax-cli -p virtax-rewind-bench
+  CRATES: -p virtax-host-module -p virtax-vmm -p virtax-storage -p virtax-worker -p virtax-control -p virtax-cli -p virtax -p virtax-rewind-bench
 
 jobs:
   check:
@@ -45,6 +45,45 @@ jobs:
         run: >-
           cargo test $CRATES --lib --bins -- --skip
           a_machine_whose_last_came_before_this_worker_started_again_is_never_started_from_its_disks
+
+  # What a caller meets: the storage server undoing volumes, the API and the
+  # CLI against it, and the three SDKs.
+  outside:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up the toolchain, as a release's build does
+        run: |
+          ./setup --release
+          echo "$HOME/.local/bin" >>"$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+      - name: The storage server's volumes
+        run: cargo test -p virtax-storage --test engine
+      - name: The API, the CLI and the Rust SDK
+        run: cargo test -p virtax-control -p virtax-cli -p virtax
+      - name: The TypeScript SDK
+        working-directory: sdk/typescript
+        run: |
+          bun install --frozen-lockfile
+          bun run check
+          bun test --timeout 120000
+      - name: The Python SDK
+        working-directory: sdk/python
+        run: |
+          export UV_PROJECT_ENVIRONMENT="$PWD/../../target/python/venv"
+          uv sync --frozen --quiet
+          ./generate
+          uv run --frozen ruff check src tests tools
+          uv run --frozen mypy
+          uv run --frozen pytest -q
 
   module:
     runs-on: ubuntu-26.04

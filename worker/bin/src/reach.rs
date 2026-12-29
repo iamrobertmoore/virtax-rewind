@@ -6,6 +6,8 @@ use tonic::{Request, Response, Status, Streaming};
 use virtax_program::passed::{FailingCodec, Passed, failing, pass_on};
 use virtax_vmm as vmm;
 
+use virtax_machine::proto::cannot_rewind::Left;
+
 use crate::names::MachineId;
 use crate::proto::reach_server::{Reach, ReachServer};
 use crate::proto::{
@@ -66,7 +68,7 @@ fn not_moving(machine: &str) -> Status {
     )
 }
 
-fn cannot_rewind(machine: &str, why: String) -> Status {
+fn cannot_rewind(machine: &str, why: String, left: Left) -> Status {
     virtax_program::failure(
         tonic::Code::FailedPrecondition,
         format!("the machine is not put back to its latest point: {why}"),
@@ -74,6 +76,7 @@ fn cannot_rewind(machine: &str, why: String) -> Status {
         &virtax_machine::proto::CannotRewind {
             machine: machine.to_owned(),
             why,
+            left: left.into(),
         },
     )
 }
@@ -238,6 +241,7 @@ impl Reach for Reached {
                     return Err(cannot_rewind(
                         &request.machine,
                         String::from("a point asked of it before is not taken yet"),
+                        Left::Running,
                     ));
                 }
                 Err(NotRewound::Late) => {
@@ -246,7 +250,15 @@ impl Reach for Reached {
                     ));
                 }
                 Err(NotRewound::NotHere) => return Err(no_such_machine(&request.machine)),
-                Err(NotRewound::Refused(why)) => return Err(cannot_rewind(&request.machine, why)),
+                Err(NotRewound::Refused(why)) => {
+                    return Err(cannot_rewind(&request.machine, why, Left::Running));
+                }
+                Err(NotRewound::Held(why)) => {
+                    return Err(cannot_rewind(&request.machine, why, Left::Held));
+                }
+                Err(NotRewound::Stopped(why)) => {
+                    return Err(cannot_rewind(&request.machine, why, Left::Stopped));
+                }
             }
         }
     }
