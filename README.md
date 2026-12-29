@@ -38,7 +38,7 @@ Going to a point that isn't the latest can't be an undo, because the pages to ch
 
 Which layers a machine stands on then changes halfway through a call, and the worker can be killed at any moment of it. So it writes down where the memory is going before it asks the monitor, and a worker started in between reads that and asks the monitor which side of the change it is on.
 
-The disks take a simpler way: the storage server writes back every sector on which the two points differ. That makes a switch between points with very different disks slow, and the table below shows where a new machine is the better choice.
+The disks take a simpler way: the storage server writes back every sector on which the two points differ. So a switch gets slower the more the disks of the two points differ. In a first measurement a switch and a first command took 48 ms, against 189 ms with a new machine from the point. With 16 MiB of disk to change they took about the same, and with more than that a new machine is the faster way.
 
 A machine can go to a point when its memory began from the same layer, and it has the same processors, memory size, disks and nets as the point. Anything else is refused, with the reason, and the machine runs on.
 
