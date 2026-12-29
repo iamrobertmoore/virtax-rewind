@@ -26,6 +26,8 @@ int virtax_fault(void *memory, u64 offset, struct vm_fault *vmf, bool write, str
 u64 virtax_release(void *memory, u64 first, u64 count);
 struct virtax_revert;
 void virtax_revert(void *memory, struct virtax_revert *revert);
+struct virtax_rebase;
+int virtax_rebase(void *memory, struct virtax_rebase *rebase);
 int virtax_storage_open(const char *name, bool incoming, void **layer, u64 *size);
 void virtax_storage_close(void *layer, bool incoming);
 int virtax_storage_runs(void *layer, u64 to, u64 capacity, u64 *count);

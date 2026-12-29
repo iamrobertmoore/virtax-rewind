@@ -13,7 +13,7 @@
  * makes it one more in all three. The module will not load when abi.zig
  * says another, and programs refuse a module whose number they do not know.
  */
-#define VIRTAX_ABI 3
+#define VIRTAX_ABI 4
 
 struct virtax_open {
 	char layer[VIRTAX_NAME_SIZE];
@@ -73,6 +73,28 @@ struct virtax_revert {
 };
 
 #define VIRTAX_MEMORY_REVERT _IOWR(VIRTAX_KIND, 4, struct virtax_revert)
+
+/*
+ * Gives the region of the taken memory whose own layer is `own` other layers
+ * to stand on, the `depth` first of `over` from the lowest up, and an empty
+ * own layer named `new_own`. It stays the same region, mapped where it was:
+ * the pages of the layers that differ are unmapped, and counted. When it
+ * fails nothing is changed, and `missing` names the layer it failed for. The
+ * caller has stopped whatever writes the memory.
+ */
+#define VIRTAX_MOST_LAYERS 64
+
+struct virtax_rebase {
+	char own[VIRTAX_NAME_SIZE];
+	char new_own[VIRTAX_NAME_SIZE];
+	u32 depth;
+	u32 failure;
+	u64 unmapped;
+	char missing[VIRTAX_NAME_SIZE];
+	char over[VIRTAX_MOST_LAYERS][VIRTAX_NAME_SIZE];
+};
+
+#define VIRTAX_MEMORY_REBASE _IOWR(VIRTAX_KIND, 5, struct virtax_rebase)
 
 #define VIRTAX_STORAGE_OUTGOING _IOWR(VIRTAX_KIND, 1, struct virtax_open)
 #define VIRTAX_STORAGE_INCOMING _IOWR(VIRTAX_KIND, 2, struct virtax_open)

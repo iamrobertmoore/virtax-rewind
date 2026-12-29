@@ -250,6 +250,15 @@ pub fn markChanged(region: *Region, index: u64) void {
     _ = @atomicRmw(u64, &region.written[index / 64], .Or, bit, .monotonic);
 }
 
+/// Marks `pages` of a group of 64 as [`markReleased`] does each, and as
+/// mapped from no layer below: called under the group's bucket, once they
+/// are unmapped.
+pub fn markGone(region: *Region, word: u64, pages: u64) void {
+    _ = @atomicRmw(u64, &region.written[word], .Or, pages, .monotonic);
+    _ = @atomicRmw(u64, &region.writable[word], .And, ~pages, .monotonic);
+    _ = @atomicRmw(u64, &region.below[word], .And, ~pages, .monotonic);
+}
+
 pub fn markWritten(region: *Region, index: u64) void {
     const bit = @as(u64, 1) << @intCast(index % 64);
     _ = @atomicRmw(u64, &region.written[index / 64], .Or, bit, .monotonic);

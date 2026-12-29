@@ -2,7 +2,7 @@ pub const NAME_SIZE: usize = 64;
 pub const PATH_SIZE: usize = 4096;
 pub const MOST_LAYERS: usize = 64;
 /// The number of this ABI, as abi.h and abi.zig say it.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 pub type Name = [u8; NAME_SIZE];
 pub type Path = [u8; PATH_SIZE];
@@ -257,6 +257,17 @@ pub struct Revert {
     pub mode: u32,
 }
 
+#[repr(C)]
+pub struct Rebase {
+    pub own: Name,
+    pub new: Name,
+    pub depth: u32,
+    pub failure: u32,
+    pub unmapped: u64,
+    pub missing: Name,
+    pub over: [Name; MOST_LAYERS],
+}
+
 nix::ioctl_readwrite!(import, b'x', 1, Import);
 nix::ioctl_readwrite!(create, b'x', 2, Create);
 nix::ioctl_readwrite!(export, b'x', 3, Export);
@@ -277,6 +288,7 @@ nix::ioctl_readwrite!(take, b'x', 1, Take);
 nix::ioctl_readwrite!(release, b'x', 2, Release);
 nix::ioctl_none!(seal, b'x', 3);
 nix::ioctl_readwrite!(revert, b'x', 4, Revert);
+nix::ioctl_readwrite!(rebase, b'x', 5, Rebase);
 nix::ioctl_readwrite!(outgoing, b'x', 1, Open);
 nix::ioctl_readwrite!(incoming, b'x', 2, Open);
 nix::ioctl_readwrite!(pages, b'x', 3, Runs);
@@ -300,5 +312,5 @@ macro_rules! plain {
 
 plain!(
     Import, Create, Export, Map, Freeze, Merge, Read, Write, Written, Receive, Holds, Remove,
-    Forget, PutAway, Held, Open, Runs, Take, Listed, Regions
+    Forget, PutAway, Held, Open, Runs, Take, Listed, Regions, Rebase
 );

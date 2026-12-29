@@ -51,6 +51,23 @@ static long virtax_memory_revert_pages(struct file *file, unsigned long argument
 	return copy_to_user((void __user *)argument, &revert, sizeof(revert)) ? -EFAULT : 0;
 }
 
+static long virtax_memory_rebase_region(struct file *file, unsigned long argument)
+{
+	struct virtax_rebase *rebase;
+	long result;
+
+	if (!virtax_taken_memory(file))
+		return -EINVAL;
+	rebase = memdup_user((void __user *)argument, sizeof(*rebase));
+	if (IS_ERR(rebase))
+		return PTR_ERR(rebase);
+	result = virtax_rebase(virtax_taken_memory(file), rebase);
+	if (!result && copy_to_user((void __user *)argument, rebase, sizeof(*rebase)))
+		result = -EFAULT;
+	kfree(rebase);
+	return result;
+}
+
 /*
  * Seals an open take: from then on write() refuses the memory's regions.
  * Returns once no write() into them is in flight, so that a vmm that runs
@@ -90,6 +107,8 @@ static long virtax_memory_unlocked_ioctl(struct file *file, unsigned int command
 		return virtax_memory_release_pages(file, argument);
 	if (command == VIRTAX_MEMORY_REVERT)
 		return virtax_memory_revert_pages(file, argument);
+	if (command == VIRTAX_MEMORY_REBASE)
+		return virtax_memory_rebase_region(file, argument);
 	if (command == VIRTAX_MEMORY_SEAL)
 		return virtax_memory_seal(file);
 	if (command != VIRTAX_MEMORY_TAKE)

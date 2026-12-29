@@ -6,8 +6,11 @@ use std::path::Path;
 use virtax_machine::Bytes;
 
 use crate::abi::{self, Plain};
-use crate::failures::{FrozenSince, NoSuchLayer, NoSuchMemory, RevertFailure, unknown};
-use crate::names::{MemoryLayerName, MemoryName};
+use crate::failures::{
+    Error, FrozenSince, LayerExists, LayerIncomplete, NoSuchLayer, NoSuchMemory, RebaseFailure,
+    RevertFailure, Unencodable, unknown,
+};
+use crate::names::{MemoryLayerName, MemoryName, decoded};
 use crate::{MEMORY, open_device};
 
 pub struct Memory {
@@ -117,6 +120,43 @@ impl Memory {
             })),
             (abi::FROZEN_SINCE, _) => Err(RevertFailure::FrozenSince(FrozenSince)),
             (other, _) => return Err(unknown(other)),
+        })
+    }
+
+    /// Puts the region whose own layer is `own` on the layers of `over`, from
+    /// the lowest up, with an empty own layer named `new`, and says how many
+    /// pages it unmapped: those of the layers that differ, not the memory's.
+    /// The region stays the same one, mapped where it was. When it is refused
+    /// nothing is changed. The caller has stopped whatever writes the memory.
+    /// A module of an ABI before [`crate::REBASES`] does not know the call
+    /// (ENOTTY).
+    pub fn rebase(
+        &self,
+        own: &MemoryLayerName,
+        over: &[MemoryLayerName],
+        new: &MemoryLayerName,
+    ) -> Result<Result<u64, RebaseFailure>, Error<Unencodable>> {
+        if over.len() >= abi::MOST_LAYERS {
+            return Err(Error::Failed(Unencodable::Deep));
+        }
+        let mut argument = abi::Rebase::zeroed();
+        argument.own = own.encode();
+        argument.new = new.encode();
+        argument.depth = u32::try_from(over.len()).map_err(|_| Error::Failed(Unencodable::Deep))?;
+        for (slot, layer) in argument.over.iter_mut().zip(over) {
+            *slot = layer.encode();
+        }
+        // SAFETY: the argument is the struct this ioctl takes, and lives through the call.
+        unsafe { abi::rebase(self.file.as_raw_fd(), &mut *argument) }.map_err(io::Error::from)?;
+        let missing = || MemoryLayerName(decoded(&argument.missing));
+        Ok(match argument.failure {
+            abi::NONE => Ok(argument.unmapped),
+            abi::NO_SUCH_LAYER => Err(RebaseFailure::NoSuchLayer(NoSuchLayer { layer: missing() })),
+            abi::LAYER_INCOMPLETE => Err(RebaseFailure::LayerIncomplete(LayerIncomplete {
+                layer: missing(),
+            })),
+            abi::LAYER_EXISTS => Err(RebaseFailure::LayerExists(LayerExists { layer: missing() })),
+            other => return Err(unknown(other).into()),
         })
     }
 }
