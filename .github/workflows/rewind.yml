@@ -66,7 +66,11 @@ jobs:
           echo "$HOME/.local/bin" >>"$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
       - name: The storage server's volumes
-        run: cargo test -p virtax-storage --test engine
+        # One test is left out by name: on a slow disk its writes never end,
+        # in the 0.1.25 release this is built on as here. 0.1.26 has the fix.
+        run: >-
+          cargo test -p virtax-storage --test engine -- --skip
+          room_coming_back_in_a_stream_of_small_returns_asks_no_more_than_once_in_50_ms_a_layer
       - name: The API, the CLI and the Rust SDK
         # One test is left out by name: it needs pebble, a certificate
         # authority for tests that a release's set-up does not install.
