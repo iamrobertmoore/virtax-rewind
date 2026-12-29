@@ -466,3 +466,38 @@ fn a_held_region_the_listing_does_not_name_is_unsure() {
     );
     assert!(!held.take_up(&memory), "unsure already");
 }
+
+/// A worker that ended while a machine was being put on another point's
+/// layers finds out from the host module whether it is there: on them, where
+/// it was, or, frozen since by a hold that was not kept, neither for sure.
+#[test]
+fn a_region_that_was_on_its_way_to_other_layers_is_where_the_module_has_it() {
+    let going = |mut region: HeldRegion| {
+        region.goes = Some(super::super::Goes {
+            under: vec!["u1".into(), "p1".into()],
+            own: "g1".into(),
+        });
+        region
+    };
+    let was = region("r1", &["u1", "q1"], "o1");
+    for (module, taken_up) in [
+        (
+            ("r1", &["u1", "p1"][..], "g1"),
+            region("r1", &["u1", "p1"], "g1"),
+        ),
+        (("r1", &["u1", "q1"][..], "o1"), was.clone()),
+    ] {
+        let mut held = holding(vec![going(was.clone())]);
+        assert!(held.take_up(&module_with(&[module])), "the record changed");
+        assert_eq!(regions_of(&held), vec![taken_up]);
+    }
+    for (under, own) in [(&["u1", "p1", "g1"][..], "n1"), (&["u1", "q1", "o1"], "n1")] {
+        let mut held = holding(vec![going(was.clone())]);
+        assert!(held.take_up(&module_with(&[("r1", under, own)])));
+        let [region] = &regions_of(&held)[..] else {
+            panic!("it has one region");
+        };
+        assert_eq!((region.own.0.as_str(), region.unsure), (own, true));
+        assert_eq!(region.goes, None);
+    }
+}

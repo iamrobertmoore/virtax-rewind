@@ -26,6 +26,10 @@ struct Disks {
     silent: Arc<AtomicBool>,
     /// Whether the layer below was merged into another.
     merged: Arc<AtomicBool>,
+    /// It is of a build that knows of no other volume to undo a disk to.
+    before: Arc<AtomicBool>,
+    /// The volume the disk was last asked to read as; its own when empty.
+    onto: Arc<Mutex<String>>,
 }
 
 #[tonic::async_trait]
@@ -39,9 +43,15 @@ impl virtax_storage::storage_server::Storage for Disks {
         }
         self.takes_its_time().await;
         let frozen = self.frozen.load(Ordering::SeqCst);
+        let request = request.into_inner();
+        let asked = |volume: &str| request.onto.get(volume).cloned().unwrap_or_default();
+        let onto = match self.before.load(Ordering::SeqCst) {
+            true => String::new(),
+            false => asked("m.root"),
+        };
+        *self.onto.lock().unwrap() = onto.clone();
         Ok(Response::new(virtax_storage::WrittenAnswer {
             volumes: request
-                .into_inner()
                 .volumes
                 .into_iter()
                 .map(|volume| virtax_storage::written_answer::Volume {
@@ -52,7 +62,7 @@ impl virtax_storage::storage_server::Storage for Disks {
                         false => "top".into(),
                     },
                     bytes: self.written.load(Ordering::SeqCst),
-                    onto: String::new(),
+                    onto: onto.clone(),
                 })
                 .collect(),
         }))
@@ -69,7 +79,7 @@ impl virtax_storage::storage_server::Storage for Disks {
             [virtax_storage::undo_request::Volume {
                 volume: "m.root".into(),
                 live: format!("live{frozen}"),
-                onto: String::new(),
+                onto: self.onto.lock().unwrap().clone(),
             }]
         );
         self.undone.fetch_add(1, Ordering::SeqCst);
@@ -309,6 +319,23 @@ impl Bed {
         panic!("the point is never taken");
     }
 
+    /// What the worker kept last of m's memory, on disk yet or not.
+    fn held(&self) -> HeldRegion {
+        let held = ["held.json.new", "held.json"]
+            .into_iter()
+            .find_map(|name| std::fs::read(self.directory.path().join(name)).ok())
+            .unwrap();
+        let mut held: BTreeMap<MachineId, HeldMachine> = serde_json::from_slice(&held).unwrap();
+        let mut held = held.remove(&MachineId::from("m")).expect("it holds m");
+        held.regions.pop().expect("m has memory")
+    }
+
+    fn point(&self, point: &str) -> Taken {
+        let state = self.local.state();
+        let taken = state.points[&PointId::from(point)].taken.clone();
+        taken.expect("it was taken")
+    }
+
     /// Looks into the vmm that holds m.
     fn vmm<T>(&self, look: impl FnOnce(&mut Held) -> T) -> T {
         let running = self.processes.running.lock().unwrap();
@@ -373,15 +400,17 @@ async fn a_machine_is_put_back_to_the_point_just_asked_of_it() {
     assert!(bed.runs());
 }
 
-/// It goes back to no point but its latest, and to none before it has one.
+/// With no point named it goes back to its latest, which it has to have; and
+/// to no point that is not there.
 #[tokio::test]
-async fn a_machine_goes_back_to_its_latest_point_alone() {
+async fn a_machine_goes_back_to_its_latest_point_unless_told() {
     let bed = Bed::running().await;
     assert!(why(bed.rewind(None).await).contains("no point was taken"));
     bed.capture("p").await;
     bed.capture("q").await;
-    let refused = why(bed.rewind(Some("p")).await);
-    assert!(refused.contains("its latest point is q"), "{refused}");
+    let refused = why(bed.rewind(Some("nowhere")).await);
+    assert!(refused.contains("there is no point nowhere"), "{refused}");
+    assert_eq!(bed.rewind(None).await.unwrap().point, "q".into());
     assert_eq!(bed.rewind(Some("q")).await.unwrap().point, "q".into());
     let nowhere = bed
         .asks
@@ -389,7 +418,90 @@ async fn a_machine_goes_back_to_its_latest_point_alone() {
         .await
         .unwrap();
     assert_eq!(nowhere, Err(NotRewound::NotHere));
+    assert_eq!(bed.vmm(|held| held.rewinds.len()), 2);
+    assert!(bed.vmm(|held| held.rewound_onto.is_empty()));
+}
+
+/// Told of an earlier point it is put on that one's layers, with a new one of
+/// its own, and its disk is made to read as the point's; from there a rewind
+/// with no point named goes back to where it was put.
+#[tokio::test]
+async fn a_machine_told_of_an_earlier_point_is_put_on_its_layers() {
+    let bed = Bed::running().await;
+    bed.capture("p").await;
+    bed.rewind(None).await.unwrap();
+    bed.capture("q").await;
+    bed.rewind(None).await.unwrap();
+    let before = bed.held();
+    let [then] = &bed.point("p").memory[..] else {
+        panic!("it has one region");
+    };
+    assert_eq!(before.under.len(), 2, "p and q lie under it");
+    bed.disks.written.store(4096, Ordering::SeqCst);
+
+    let rewound = bed.rewind(Some("p")).await.unwrap();
+    assert_eq!(rewound.point, "p".into());
+    let onto = bed.vmm(|held| held.rewound_onto.clone());
+    let after = bed.held();
+    assert_eq!(
+        onto,
+        [vmm::rewind_request::Onto {
+            own: before.own.to_string(),
+            over: then.layers.iter().map(ToString::to_string).collect(),
+            new: after.own.to_string(),
+        }]
+    );
+    assert!(bed.vmm(|held| held.rewound_own.is_empty()));
+    assert_eq!((&after.under, &after.goes), (&then.layers, &None));
+    assert_ne!(after.own, before.own);
+    assert_eq!(*bed.disks.onto.lock().unwrap(), "p.root");
+    assert_eq!(bed.disks.undone.load(Ordering::SeqCst), 1);
+    // The cluster holds the layers it stands on for it, and no others.
+    let listed = bed.local.state().machines[&MachineId::from("m")]
+        .regions
+        .clone();
+    assert_eq!(listed, [after.region()]);
+
+    bed.disks.written.store(4096, Ordering::SeqCst);
+    assert_eq!(bed.rewind(None).await.unwrap().point, "p".into());
+    assert!(bed.vmm(|held| held.rewound_onto.is_empty()));
+    assert_eq!(*bed.disks.onto.lock().unwrap(), "p.root");
+    assert!(bed.runs());
+}
+
+/// A storage server of a build before does as if it were asked of the last
+/// freeze: the machine is not put where its disk would not follow.
+#[tokio::test]
+async fn a_machine_whose_storage_server_knows_no_other_point_runs_on_as_it_was() {
+    let bed = Bed::running().await;
+    bed.capture("p").await;
+    bed.capture("q").await;
+    bed.rewind(None).await.unwrap();
+    let before = bed.held();
+    bed.disks.before.store(true, Ordering::SeqCst);
+    let refused = why(bed.rewind(Some("p")).await);
+    assert!(refused.contains("of a build that knows"), "{refused}");
+    assert_eq!(bed.held(), before);
+    assert!(bed.runs());
     assert_eq!(bed.vmm(|held| held.rewinds.len()), 1);
+    bed.rewind(None).await.unwrap();
+}
+
+/// A vmm that does not put it there leaves it where it was, and so does what
+/// is kept of it: it goes back to its latest point after.
+#[tokio::test]
+async fn a_machine_its_vmm_does_not_put_on_other_layers_stays_where_it_was() {
+    let bed = Bed::running().await;
+    bed.capture("p").await;
+    bed.capture("q").await;
+    bed.rewind(None).await.unwrap();
+    let before = bed.held();
+    bed.vmm(|held| held.refuses_rewind = Some(Status::unimplemented("no such order")));
+    let refused = why(bed.rewind(Some("p")).await);
+    assert!(refused.contains("of a build that cannot"), "{refused}");
+    assert_eq!(bed.held(), before);
+    bed.vmm(|held| held.refuses_rewind = None);
+    assert_eq!(bed.rewind(None).await.unwrap().point, "q".into());
 }
 
 /// What a machine wrote to its disk since the point is undone after its

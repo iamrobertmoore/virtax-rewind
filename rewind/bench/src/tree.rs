@@ -166,7 +166,9 @@ pub async fn tree(bed: &Bed, rounds: usize, most: usize) -> Result<serde_json::V
             "{round}: machine {which} to a point of machine {}, {:.1} ms: {whole} of {switches} whole{}",
             node.of,
             took.as_secs_f64() * 1e3,
-            failed.last().map_or(String::new(), |last| format!("; last failure: {last}")),
+            failed
+                .last()
+                .map_or(String::new(), |last| format!("; last failure: {last}")),
         );
         ensure!(failed.len() < 5, "it fails over and over: {failed:?}");
         // The pool has of a machine that went elsewhere what the machine has.

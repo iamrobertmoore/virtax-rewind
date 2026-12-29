@@ -14,6 +14,7 @@
 //! file back from them.
 //! `tree` has three machines go to random points of the tree they grow, their
 //! own and each other's, and looks each over whole.
+//! `branches` times a machine that goes from one point to another beside it.
 //! `after` has a machine that was put back use a connection open at its
 //! point, be forked, hibernate and wake.
 //! `kills` ends the worker, the storage server or the vmm while a rewind goes
@@ -26,6 +27,7 @@
 
 mod after;
 mod bed;
+mod branches;
 mod clean;
 mod count;
 mod crash;
@@ -129,6 +131,13 @@ enum Bench {
         #[arg(long)]
         out: Option<std::path::PathBuf>,
     },
+    /// How long going from one branch to another takes, by what each wrote.
+    Branches {
+        #[arg(long, default_value_t = 20)]
+        rounds: usize,
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
     /// What a machine that was put back can still do.
     After {
         #[arg(long, default_value_t = 10)]
@@ -212,7 +221,7 @@ async fn main() -> Result<()> {
     let bed = match bench {
         Bench::Hunt { ref image, .. } => Bed::make(image, hunt::RUNS, "true").await?,
         Bench::Crash { .. } => Bed::make(hunt::IMAGE, hunt::RUNS, "true").await?,
-        Bench::Disk { .. } | Bench::Tree { .. } => {
+        Bench::Disk { .. } | Bench::Tree { .. } | Bench::Branches { .. } => {
             let up = "until [ -s /run/count ]; do sleep 0.01; done";
             let size = bed::size()?;
             Bed::with(bed::IMAGE, bed::COUNTS, up, bed::Root::OnDisk, size).await?
@@ -230,6 +239,7 @@ async fn main() -> Result<()> {
         | Bench::Soak { .. }
         | Bench::Summary { .. } => return Ok(()),
         Bench::Disk { rounds, out } => (disk::disk(&bed, rounds).await, out),
+        Bench::Branches { rounds, out } => (branches::branches(&bed, rounds).await, out),
         Bench::Tree {
             rounds,
             points,

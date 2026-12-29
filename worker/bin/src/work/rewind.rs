@@ -496,7 +496,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             .collect();
         if !absent.is_empty() {
             self.bring(Some(id), &absent).await.map_err(|error| {
-                refused(format!("the memory of {point} is not brought here: {error:#}"))
+                refused(format!(
+                    "the memory of {point} is not brought here: {error:#}"
+                ))
             })?;
         }
         let sent = lock(&self.sent).get(point).cloned();
