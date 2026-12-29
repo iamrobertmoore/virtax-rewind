@@ -719,7 +719,7 @@ export async function control(options: ControlOptions = {}): Promise<Control> {
     }
   };
 
-  /** The latest point of each machine, taken of it where it runs now: a rewind goes back to no other. */
+  /** The point each machine goes on from: the latest taken of it where it runs now, or the one it was put to since. */
   const latest = new Map<string, string>();
 
   const setPhase = (m: W, phase: string) => {
@@ -1362,10 +1362,13 @@ export async function control(options: ControlOptions = {}): Promise<Control> {
     "Machine.Rewind": ({ request }) => {
       const m = machine(request["machine"]);
       running(m, "PHASE_RUNNING");
-      const cannot = (why: string) => new Failed("conflict", `the machine is not put back to its latest point: ${why}`, { machine: m["id"], why, left: "LEFT_RUNNING" }, "virtax.machine.CannotRewind");
-      const point = latest.get(m["id"]);
+      const cannot = (why: string) => new Failed("conflict", `the machine is not put back to the point: ${why}`, { machine: m["id"], why, left: "LEFT_RUNNING" }, "virtax.machine.CannotRewind");
+      const point: string | undefined = request["point"] || latest.get(m["id"]);
       if (point === undefined) throw cannot("no point was taken of it since it started here, or since this worker did");
-      if (request["point"] && request["point"] !== point) throw cannot(`its latest point is ${point}, and it goes back to no other`);
+      const to = state.points.get(point);
+      if (to === undefined) throw cannot(`there is no point ${point} to put it back to`);
+      if (to["of"] !== m["id"]) throw cannot(`it cannot go to ${point}: their memory did not begin as the same`);
+      latest.set(m["id"], point);
       return { point, pages: 512, held_still: 2350 };
     },
     "Machine.Move": ({ request }) => {

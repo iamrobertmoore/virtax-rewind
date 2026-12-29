@@ -590,7 +590,7 @@ fn table() -> Vec<Sent> {
         },
         Sent {
             code: Code::FailedPrecondition,
-            sentence: "the machine is not put back to its latest point",
+            sentence: "the machine is not put back to the point",
             name: "virtax.machine.CannotRewind",
             detail: model::CannotRewind {
                 machine: "mch_1".into(),
@@ -607,7 +607,7 @@ fn table() -> Vec<Sent> {
         },
         Sent {
             code: Code::FailedPrecondition,
-            sentence: "the machine is not put back to its latest point",
+            sentence: "the machine is not put back to the point",
             name: "virtax.machine.CannotRewind",
             detail: model::CannotRewind {
                 machine: "mch_1".into(),
@@ -624,7 +624,7 @@ fn table() -> Vec<Sent> {
         },
         Sent {
             code: Code::FailedPrecondition,
-            sentence: "the machine is not put back to its latest point",
+            sentence: "the machine is not put back to the point",
             name: "virtax.machine.CannotRewind",
             detail: model::CannotRewind {
                 machine: "mch_1".into(),
@@ -641,7 +641,7 @@ fn table() -> Vec<Sent> {
         },
         Sent {
             code: Code::FailedPrecondition,
-            sentence: "the machine is not put back to its latest point",
+            sentence: "the machine is not put back to the point",
             name: "virtax.machine.CannotRewind",
             detail: model::CannotRewind {
                 machine: "mch_1".into(),

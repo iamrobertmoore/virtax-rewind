@@ -33,8 +33,12 @@ pub async fn soak(span: Duration, look: &Path) -> Result<serde_json::Value> {
         "ok=0; cut=0; while :; do if wget -q -T 2 -O /dev/null http://{address}/it; \
          then ok=$((ok+1)); else cut=$((cut+1)); fi; echo $ok $cut >/run/loads; done"
     );
-    let loader = bed.beside("rewind-bench-loader", &loads).await?;
-    let other = bed.beside("rewind-bench-other", bed::COUNTS).await?;
+    let loader = bed
+        .beside("rewind-bench-loader", &loads, bed::small())
+        .await?;
+    let other = bed
+        .beside("rewind-bench-other", bed::COUNTS, bed::small())
+        .await?;
     let vmm = bed::process(&bed.machine);
 
     let until = Instant::now() + span;

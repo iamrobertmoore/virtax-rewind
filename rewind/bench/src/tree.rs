@@ -1,8 +1,8 @@
 //! Three machines that go to any point of the tree they grow together, their
 //! own and each other's, in an order drawn at random: every file of both disks
 //! is read back from them each time, with what was in memory, and each machine
-//! must have its own address still. Now and then a new machine is made from a
-//! point that one of them took after a switch.
+//! must have its own address still. Now and then one of them hibernates and
+//! wakes after a switch, or a new machine is made from a point it took then.
 
 use std::time::{Duration, Instant};
 
@@ -123,7 +123,7 @@ pub async fn tree(bed: &Bed, rounds: usize, most: usize) -> Result<serde_json::V
         (random >> 8) as usize % below
     };
     let (mut own, mut others) = (Times::new(), Times::new());
-    let (mut whole, mut switches, mut forks) = (0, 0, 0);
+    let (mut whole, mut switches, mut forks, mut wakes) = (0, 0, 0, 0);
     let mut held = Vec::new();
     let mut failed = Vec::new();
     for round in 1..=rounds {
@@ -171,6 +171,28 @@ pub async fn tree(bed: &Bed, rounds: usize, most: usize) -> Result<serde_json::V
                 .map_or(String::new(), |last| format!("; last failure: {last}")),
         );
         ensure!(failed.len() < 5, "it fails over and over: {failed:?}");
+        // It hibernates and wakes with what it has, and goes on from there.
+        if switches % 10 == 5 {
+            ran(&walker.machine, &changes(rounds + round)).await?;
+            let had = (
+                files(&walker.machine).await?,
+                ran(&walker.machine, MEMORY).await?,
+            );
+            let counted = count(&walker.machine).await?;
+            walker.machine.hibernate().wait().await?;
+            walker.machine.wake().wait().await?;
+            wakes += 1;
+            let has = (
+                files(&walker.machine).await?,
+                ran(&walker.machine, MEMORY).await?,
+            );
+            if had != has || count(&walker.machine).await? < counted {
+                failed.push(format!(
+                    "machine {which}, woken after round {round}: {}",
+                    differ(&had.0, &has.0)
+                ));
+            }
+        }
         // The pool has of a machine that went elsewhere what the machine has.
         if switches % 20 == 0 {
             let node = taken(walker, which).await?;
@@ -207,6 +229,7 @@ pub async fn tree(bed: &Bed, rounds: usize, most: usize) -> Result<serde_json::V
         "whole": whole,
         "failed": failed,
         "machines_made_after": forks,
+        "hibernated_and_woken_after": wakes,
         "to_its_own_points_ms": own.said(),
         "to_another_machines_ms": others.said(),
         "held_still_us": { "median": at(50), "p99": at(99) },

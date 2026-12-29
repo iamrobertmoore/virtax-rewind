@@ -20,7 +20,9 @@ pub async fn after(rounds: usize) -> Result<serde_json::Value> {
         "mkfifo /run/in; sleep 1000000 >/run/in & nc {address} 7 </run/in >/run/got; \
          echo ended >/run/ended; sleep 1000000"
     );
-    let peer = bed.beside("rewind-bench-peer", &holds).await?;
+    let peer = bed
+        .beside("rewind-bench-peer", &holds, bed::small())
+        .await?;
     let says = async |word: &str| -> Result<()> {
         ran(&peer, &format!("echo {word} >/run/in")).await?;
         bed::until(&peer, &format!("grep -qx {word} /run/got")).await?;

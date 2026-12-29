@@ -14,7 +14,7 @@ const MARK: &str = "/run/of-a-refusal";
 /// Each is to be refused: one that is not ends the whole with an error.
 const CASES: [Case; 8] = [
     Case::NoPoint,
-    Case::AnOlderPoint,
+    Case::APointBegunElsewhere,
     Case::TooMuchWritten,
     Case::ADiskSince,
     Case::ANetSince,
@@ -35,7 +35,7 @@ pub async fn refusals() -> Result<serde_json::Value> {
         };
         let up = "until [ -s /run/count ]; do sleep 0.01; done";
         let bed = Bed::with(crate::bed::IMAGE, crate::bed::COUNTS, up, root, size).await?;
-        let why = case.brought_about(&bed).await;
+        let why = case.brought_about(&bed, size).await;
         let gone = bed.remove().await;
         let why = why.with_context(|| format!("{case:?}"))?;
         gone?;
@@ -48,7 +48,7 @@ pub async fn refusals() -> Result<serde_json::Value> {
 #[derive(Clone, Copy, Debug)]
 enum Case {
     NoPoint,
-    AnOlderPoint,
+    APointBegunElsewhere,
     TooMuchWritten,
     ADiskSince,
     ANetSince,
@@ -59,7 +59,7 @@ enum Case {
 
 impl Case {
     /// Brings it about, and answers what the refusal said.
-    async fn brought_about(self, bed: &Bed) -> Result<String> {
+    async fn brought_about(self, bed: &Bed, size: Size) -> Result<String> {
         let machine = bed.client.machine(&bed.machine);
         let point = async || -> Result<PointId> {
             Ok(machine.capture().name("rewind-bench").wait().await?.id)
@@ -68,11 +68,16 @@ impl Case {
         let mut to = None;
         let says = match self {
             Self::NoPoint => "no point was taken",
-            Self::AnOlderPoint => {
+            Self::APointBegunElsewhere => {
                 points.push(point().await?);
-                points.push(point().await?);
-                to = points.first().cloned();
-                "its latest point is"
+                let other = bed
+                    .beside("rewind-bench-other", crate::bed::COUNTS, size)
+                    .await?;
+                let theirs = other.capture().name("rewind-bench").wait().await?.id;
+                crate::bed::gone(&other).await?;
+                points.push(theirs.clone());
+                to = Some(theirs);
+                "their memory did not begin as the same"
             }
             Self::TooMuchWritten => {
                 points.push(point().await?);

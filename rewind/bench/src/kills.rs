@@ -1,6 +1,6 @@
 //! A rewind cut short: the worker, the storage server or the machine's own
-//! vmm is killed at a moment drawn at random while a rewind goes on. What
-//! runs after is all of the point or all of what the machine was, its memory
+//! vmm, or two of them, are killed at a moment drawn at random while a rewind
+//! to the latest point goes on, or a switch to an earlier one. What runs after is all of the point or all of what the machine was, its memory
 //! and its disk together, and never some of each. Run as root on the
 //! machine's own worker.
 
@@ -25,14 +25,16 @@ enum Killed {
     Storage,
     Vmm,
     WorkerAndStorage,
+    WorkerAndVmm,
 }
 
 impl Killed {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::Worker,
         Self::Storage,
         Self::Vmm,
         Self::WorkerAndStorage,
+        Self::WorkerAndVmm,
     ];
 
     fn said(self) -> &'static str {
@@ -41,16 +43,20 @@ impl Killed {
             Self::Storage => "storage server",
             Self::Vmm => "vmm",
             Self::WorkerAndStorage => "worker and storage server",
+            Self::WorkerAndVmm => "worker and vmm",
         }
     }
 
     fn processes(self, machine: &MachineHandle) -> Result<Vec<String>> {
-        let services: &[_] = match self {
-            Self::Vmm => {
-                let vmm = bed::process(machine.id()).context("the machine's vmm is not found")?;
-                return Ok(vec![vmm.to_string()]);
+        let vmm = match self {
+            Self::Vmm | Self::WorkerAndVmm => {
+                Some(bed::process(machine.id()).context("the machine's vmm is not found")?)
             }
-            Self::Worker => &["virtax-worker"],
+            _ => None,
+        };
+        let services: &[_] = match self {
+            Self::Vmm => &[],
+            Self::Worker | Self::WorkerAndVmm => &["virtax-worker"],
             Self::Storage => &["virtax-storage"],
             Self::WorkerAndStorage => &["virtax-worker", "virtax-storage"],
         };
@@ -65,7 +71,8 @@ impl Killed {
             );
             Ok(process)
         };
-        services.iter().map(main).collect()
+        let vmm = vmm.into_iter().map(|vmm| Ok(vmm.to_string()));
+        services.iter().map(main).chain(vmm).collect()
     }
 }
 
@@ -143,6 +150,43 @@ async fn pointed(machine: &MachineHandle, number: usize) -> Result<PointId> {
     Ok(machine.capture().name("rewind-bench").wait().await?.id)
 }
 
+/// The two latest points of a machine, and the number each was full of.
+struct Pair {
+    earlier: (PointId, usize),
+    latest: (PointId, usize),
+}
+
+impl Pair {
+    /// With `number` and the one after it.
+    async fn taken(machine: &MachineHandle, number: usize) -> Result<Self> {
+        Ok(Self {
+            earlier: (pointed(machine, number).await?, number),
+            latest: (pointed(machine, number + 1).await?, number + 1),
+        })
+    }
+
+    /// To the earlier one the machine is put on other layers.
+    async fn goes(&self, machine: &MachineHandle, to_earlier: bool) -> Result<()> {
+        match to_earlier {
+            true => machine.rewind().to(self.earlier.0.clone()).await?,
+            false => machine.rewind().await?,
+        };
+        Ok(())
+    }
+
+    fn said(&self, earlier: bool) -> String {
+        let of = if earlier { &self.earlier } else { &self.latest };
+        format!("{:07}", of.1)
+    }
+
+    async fn gone(self, bed: &Bed) -> Result<()> {
+        for (point, _) in [self.latest, self.earlier] {
+            bed.client.point(&point).remove().await?;
+        }
+        Ok(())
+    }
+}
+
 pub async fn kills(rounds: usize) -> Result<serde_json::Value> {
     let up = "until [ -s /run/count ]; do sleep 0.01; done";
     let bed = Bed::with(bed::IMAGE, bed::COUNTS, up, bed::Root::OnDisk, bed::size()?).await?;
@@ -151,28 +195,38 @@ pub async fn kills(rounds: usize) -> Result<serde_json::Value> {
     machine.plug(Block::new("data", &data.id)).await?;
     bed::until(&machine, "grep -qx data /sys/block/vd*/serial").await?;
 
-    let mut then = 1;
-    let mut point = pointed(&machine, then).await?;
-    // How long one takes that is left alone: what the moments are drawn from.
-    let mut alone = Times::new();
-    for number in 2..12 {
+    // How long each takes that is left alone: what the moments are drawn from.
+    let mut points = Pair::taken(&machine, 1).await?;
+    let mut alone = [Times::new(), Times::new()];
+    for number in 3..23 {
         ran(&machine, &stamp(number)).await?;
+        let to_earlier = number % 2 == 0;
         let begun = Instant::now();
-        machine.rewind().await?;
-        alone.took(begun.elapsed());
+        points.goes(&machine, to_earlier).await?;
+        alone[usize::from(to_earlier)].took(begun.elapsed());
+        if to_earlier {
+            // The one it stands on is its latest again.
+            let from = std::mem::replace(&mut points, Pair::taken(&machine, 1).await?);
+            from.gone(&bed).await?;
+        }
     }
-    let span = alone.median() * 5 / 4;
     let mut random = 0x9e37_79b9_7f4a_7c15u64;
-    let mut came: BTreeMap<&str, BTreeMap<&str, usize>> = BTreeMap::new();
+    let mut came: BTreeMap<String, BTreeMap<&str, usize>> = BTreeMap::new();
     let (mut whole, mut failed) = (0, Vec::new());
     for round in 0..rounds {
         let killed = Killed::ALL[round % Killed::ALL.len()];
+        let to_earlier = round / Killed::ALL.len() % 2 == 1;
+        let kind = match to_earlier {
+            true => format!("{} in a switch", killed.said()),
+            false => killed.said().to_owned(),
+        };
         let number = 100 + round;
         ran(&machine, &stamp(number)).await?;
         let before = found(&machine).await?;
         random ^= random << 13;
         random ^= random >> 7;
         random ^= random << 17;
+        let span = alone[usize::from(to_earlier)].median() * 5 / 4;
         let after = span.mul_f64((random % 10_000) as f64 / 10_000.0);
         let processes = killed.processes(&machine)?;
         let kill = async {
@@ -182,14 +236,13 @@ pub async fn kills(rounds: usize) -> Result<serde_json::Value> {
                 .args(&processes)
                 .status()
         };
-        let (answer, status) = tokio::join!(async { machine.rewind().await }, kill);
+        let (answer, status) = tokio::join!(points.goes(&machine, to_earlier), kill);
         status?;
-        let (then_said, since_said) = (format!("{then:07}"), format!("{number:07}"));
+        let (then_said, since_said) = (points.said(to_earlier), format!("{number:07}"));
         let now = answers(&machine).await?;
         let came_to = outcome(&before, &now, &then_said, &since_said);
         eprintln!(
-            "{round}: {} killed after {:.1} ms, {}: {}",
-            killed.said(),
+            "{round}: {kind} killed after {:.1} ms, {}: {}",
             after.as_secs_f64() * 1e3,
             match &answer {
                 Ok(_) => "answered".to_owned(),
@@ -203,13 +256,9 @@ pub async fn kills(rounds: usize) -> Result<serde_json::Value> {
         match came_to {
             Ok(came_to) => {
                 whole += 1;
-                *came
-                    .entry(killed.said())
-                    .or_default()
-                    .entry(came_to)
-                    .or_default() += 1;
+                *came.entry(kind).or_default().entry(came_to).or_default() += 1;
             }
-            Err(error) => failed.push(format!("round {round}, {}: {error:#}", killed.said())),
+            Err(error) => failed.push(format!("round {round}, {kind}: {error:#}")),
         }
         // systemd waits longer before each start of a service that was killed
         // often: every round begins as the first did.
@@ -218,11 +267,10 @@ pub async fn kills(rounds: usize) -> Result<serde_json::Value> {
             .status()?;
         // A worker that started since, or a machine that did, has no latest
         // point to go back to.
-        let from = std::mem::replace(&mut point, pointed(&machine, 1_000_000 + round).await?);
-        then = 1_000_000 + round;
-        bed.client.point(&from).remove().await?;
+        let next = Pair::taken(&machine, 1_000_000 + 2 * round).await?;
+        std::mem::replace(&mut points, next).gone(&bed).await?;
     }
-    bed.client.point(&point).remove().await?;
+    points.gone(&bed).await?;
     bed.remove().await?;
     Ok(serde_json::json!({
         "root": bed::Root::OnDisk.said(),
@@ -231,7 +279,7 @@ pub async fn kills(rounds: usize) -> Result<serde_json::Value> {
         "failed": failed,
         "disk_mib": DISK_MIB,
         "memory_mib": MEMORY_MIB,
-        "alone_ms": alone.said(),
+        "alone_ms": { "rewind": alone[0].said(), "switch": alone[1].said() },
         "came_to": came,
     }))
 }

@@ -71,7 +71,7 @@ fn not_moving(machine: &str) -> Status {
 fn cannot_rewind(machine: &str, why: String, left: Left) -> Status {
     virtax_program::failure(
         tonic::Code::FailedPrecondition,
-        format!("the machine is not put back to its latest point: {why}"),
+        format!("the machine is not put back to the point: {why}"),
         "virtax.machine.CannotRewind",
         &virtax_machine::proto::CannotRewind {
             machine: machine.to_owned(),

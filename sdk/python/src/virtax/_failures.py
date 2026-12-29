@@ -292,7 +292,7 @@ class CannotFollow(ConflictFailure):
 
 @dataclass(frozen=True, slots=True)
 class CannotRewind(ConflictFailure):
-    """The machine is not put back to its latest point: it runs on as it was, unless `left` says otherwise."""
+    """The machine is not put back to the point: it runs on as it was, unless `left` says otherwise."""
 
     names: ClassVar[tuple[str, ...]] = ("virtax.machine.CannotRewind",)
     machine: MachineId

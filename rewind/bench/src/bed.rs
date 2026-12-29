@@ -76,12 +76,12 @@ impl Bed {
     }
 
     /// Another machine of this image on the same network, running `line`.
-    pub async fn beside(&self, name: &str, line: &str) -> Result<MachineHandle> {
+    pub async fn beside(&self, name: &str, line: &str, size: Size) -> Result<MachineHandle> {
         let disk = self.client.disks().from_image(IMAGE).wait().await?;
         let made = self
             .client
             .machines()
-            .create_oci(&disk.id, Size::new(1, Bytes::mib(512)))
+            .create_oci(&disk.id, size)
             .name(name)
             .net(Net::new("main", &self.network))
             .env("VIRTAX_ROOT", Root::asked()?.said())
@@ -141,6 +141,11 @@ pub fn size() -> Result<Size> {
         Err(_) => 1,
     };
     Ok(Size::new(2, Bytes::gib(gib)))
+}
+
+/// The size of a machine that only stands beside the measured one.
+pub fn small() -> Size {
+    Size::new(1, Bytes::mib(512))
 }
 
 /// Removes a machine and its disk.

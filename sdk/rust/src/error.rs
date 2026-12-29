@@ -250,7 +250,7 @@ words! {
 }
 
 words! {
-    /// What became of a machine that was not put back to its latest point: [`Conflict::CannotRewind`].
+    /// What became of a machine that was not put back to the point: [`Conflict::CannotRewind`].
     Left, "way a rewind leaves a machine" {
         /// It runs on as it was: nothing of it was changed.
         Running => "running",
@@ -1214,7 +1214,7 @@ pub enum Conflict {
         /// The machine.
         machine: MachineId,
     },
-    /// The machine is not put back to its latest point: it runs on as it was, unless `left` says otherwise.
+    /// The machine is not put back to the point: it runs on as it was, unless `left` says otherwise.
     CannotRewind {
         /// The machine.
         machine: MachineId,
@@ -1358,7 +1358,7 @@ impl Conflict {
             Self::KeyTwice { .. } => "the gateway has this key already",
             Self::ExecNameTaken { .. } => "a command of that name runs in the machine already",
             Self::NotMoving { .. } => "the machine is not moving",
-            Self::CannotRewind { .. } => "the machine is not put back to its latest point",
+            Self::CannotRewind { .. } => "the machine is not put back to the point",
             Self::CannotFollow { .. } => {
                 "the node's build cannot apply the rules the cluster has agreed to"
             }

@@ -497,7 +497,7 @@ impl MachineHandle {
 
     /// Puts a running machine back to its latest point where it runs: the same machine, at the same addresses, with
     /// the memory, processors, devices and disks it had then: what it wrote to its disks since is undone, up to 1 GiB
-    /// in all.
+    /// in all. With [`Rewind::to`], to any other point that began where it did.
     pub fn rewind(&self) -> Rewind {
         Rewind {
             client: self.client.clone(),
@@ -1462,15 +1462,16 @@ pub struct Rewound {
     pub held_still: Duration,
 }
 
-/// Puts a running machine back to its latest point where it runs: [`MachineHandle::rewind`]. Every session open to it
-/// (a command, its logs, its console, a tunnel) ends with an error, and is to be opened again.
+/// Puts a running machine back to its latest point, or to another ([`Rewind::to`]), where it runs:
+/// [`MachineHandle::rewind`]. Every session open to it (a command, its logs, its console, a tunnel) ends with an error,
+/// and is to be opened again.
 ///
 /// # Errors
 ///
-/// [`Conflict::CannotRewind`](crate::Conflict::CannotRewind) when it wrote more than 1 GiB to its disks since the
-/// point, when a disk, a net, processors or memory were added to it since, when the point named is not its latest, or
-/// when it has none to go back to since it started on its worker, or since that worker did: the machine then runs on
-/// as it was, unless `left` says otherwise. [`Missing::NoSuchMachine`](crate::Missing::NoSuchMachine),
+/// [`Conflict::CannotRewind`](crate::Conflict::CannotRewind) when its disks differ from the point's by more than 1 GiB,
+/// when a disk, a net, processors or memory were added to it since, when the point named began elsewhere, or when none
+/// is named and it has none to go back to since it started on its worker, or since that worker did: the machine then
+/// runs on as it was, unless `left` says otherwise. [`Missing::NoSuchMachine`](crate::Missing::NoSuchMachine),
 /// [`Conflict::WrongPhase`](crate::Conflict::WrongPhase) when it is not running, and
 /// [`Unavailable::Unreachable`](crate::Unavailable::Unreachable) when its worker does not answer.
 #[derive(Clone, Debug)]
@@ -1482,7 +1483,8 @@ pub struct Rewind {
 }
 
 impl Rewind {
-    /// To this point, which must be the machine's latest: refused when another was taken since.
+    /// To this point: an earlier one of the machine, or one of another machine that was made from the same point. The
+    /// machine goes on from there, and a rewind to no point named goes back to it until another is taken.
     pub fn to(mut self, point: impl Into<PointId>) -> Self {
         self.to = Some(point.into());
         self
