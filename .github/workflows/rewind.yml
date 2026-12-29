@@ -68,9 +68,22 @@ jobs:
       - name: The storage server's volumes
         # One test is left out by name: on a slow disk its writes never end,
         # in the 0.1.25 release this is built on as here. 0.1.26 has the fix.
-        run: >-
-          cargo test -p virtax-storage --test engine -- --skip
-          room_coming_back_in_a_stream_of_small_returns_asks_no_more_than_once_in_50_ms_a_layer
+        #
+        # Others can fail when the disk is slow, in 0.1.25 as released too: on 4 processors and a disk held to 400 writes a
+        # second, its suite failed 5 and 8 tests in two runs, and this one's 5
+        # and 3. So a test that fails runs once more, by itself, and is named
+        # in the output; one that fails twice fails the job.
+        shell: bash
+        run: |
+          skip=room_coming_back_in_a_stream_of_small_returns_asks_no_more_than_once_in_50_ms_a_layer
+          cargo test -p virtax-storage --test engine -- --skip $skip | tee engine.txt && exit 0
+          failed=$(sed -nE 's/^test ([a-z0-9_:]+) .*FAILED$/\1/p' engine.txt)
+          [ -n "$failed" ] || exit 1
+          for test in $failed; do
+            echo "::warning::$test failed, and runs once more by itself"
+            cargo test -p virtax-storage --test engine -- --exact "$test" | tee again.txt
+            grep -q '^test result: ok. 1 passed' again.txt
+          done
       - name: The API, the CLI and the Rust SDK
         # One test is left out by name: it needs pebble, a certificate
         # authority for tests that a release's set-up does not install.

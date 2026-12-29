@@ -1,0 +1,13 @@
+One machine, one point: 256 MiB of its disk written and undone 200 times, on a pool of 64 GiB. What the pool has free, and whether the file is the point's.
+20:06:30 at the point: 64640 MiB free, 558febac5f771e57f66264dbd6316cd3  /data/f
+20:09:49 after 20: 64064 MiB free, the file is same
+20:13:15 after 40: 64064 MiB free, the file is same
+20:16:42 after 60: 64064 MiB free, the file is same
+20:20:07 after 80: 63936 MiB free, the file is same
+20:23:32 after 100: 64064 MiB free, the file is same
+20:27:00 after 120: 64064 MiB free, the file is same
+20:30:25 after 140: 64128 MiB free, the file is same
+20:33:56 after 160: 64064 MiB free, the file is same
+20:37:22 after 180: 64064 MiB free, the file is same
+20:40:49 after 200: 64000 MiB free, the file is same
+20:41:20 removed: 65536 MiB free

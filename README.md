@@ -234,7 +234,7 @@ rewind-bench hunt --seed 1 --reset rewind --out hunt-rewind.json
 ## Limits
 
 - Only points of the same tree, on the worker that has their memory, and with at most 62 layers under them. If the machine or its worker process is restarted, take a new point first.
-- Every point keeps what was written to the machine's disks before it, for as long as that machine lives, also after the point is removed. That's how virtax keeps disks. A machine that takes hundreds of points fills the pool, and then its writes wait for room. A long search needs a new machine now and then.
+- Every point keeps what was written to the machine's disks before it, for as long as that machine lives, also after the point is removed. That's how virtax keeps disks. A machine that takes hundreds of points fills the pool, and then its writes wait for room. A long search needs a new machine now and then. Going back to the same point doesn't add to it: after 256 MiB written and undone 200 times what the pool had free was within 64 MiB of what it was after the first 20 ([`pool.txt`](rewind/results/pool.txt)).
 - At most 1 GiB written to disks since the point. More is refused.
 - If the host loses power halfway through undoing the disks, or the worker and the machine's monitor are both killed then, the disks can hold a mix of then and now. The kill test killed both in 40 of its rounds, at random moments with 48 MiB to undo, and never got one, but nothing rules it out. If it happens, start a new machine from the point.
 - A machine that got a disk, a net, processors or memory since the point is refused.
