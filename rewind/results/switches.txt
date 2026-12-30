@@ -1,0 +1,19 @@
+Two machines go between any of 10 points of the tree they grow, 1,000 rounds each with 1, 2 and 4 processors. A round takes a point or makes a switch; after a switch every byte of memory, every register and every queue is compared with the point.
+
+two_machines_go_to_any_point_of_their_tree VIRTAX_TRY_ROUNDS=1000 VIRTAX_TRY_SEED=11 VIRTAX_TRY_CPUS=1
+virtax-try: put on a point's layers, state and all: median 2861 us, p99 6301 us, least 426, most 8230 (991 of them)
+virtax-try: pages given up (not us): median 5371 us, p99 7011 us, least 1, most 7013 (991 of them)
+virtax-try: 991 of 991 switches whole, 516 of them to the other machine's points, over 10 points; left undone on purpose: found 247 of 247
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 581.52s
+
+two_machines_go_to_any_point_of_their_tree VIRTAX_TRY_ROUNDS=1000 VIRTAX_TRY_SEED=12 VIRTAX_TRY_CPUS=2
+virtax-try: put on a point's layers, state and all: median 3374 us, p99 7348 us, least 654, most 9706 (991 of them)
+virtax-try: pages given up (not us): median 5718 us, p99 7583 us, least 1, most 7652 (991 of them)
+virtax-try: 991 of 991 switches whole, 515 of them to the other machine's points, over 10 points; left undone on purpose: found 215 of 215
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 557.91s
+
+two_machines_go_to_any_point_of_their_tree VIRTAX_TRY_ROUNDS=1000 VIRTAX_TRY_SEED=13 VIRTAX_TRY_CPUS=4
+virtax-try: put on a point's layers, state and all: median 4008 us, p99 9504 us, least 1020, most 10874 (991 of them)
+virtax-try: pages given up (not us): median 6192 us, p99 8309 us, least 1, most 8604 (991 of them)
+virtax-try: 991 of 991 switches whole, 495 of them to the other machine's points, over 10 points; left undone on purpose: found 257 of 257
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 563.43s
