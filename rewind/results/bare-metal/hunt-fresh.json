@@ -1,0 +1,18 @@
+{
+  "case_ms": {
+    "least": 618.355,
+    "median": 826.069,
+    "most": 1656.972,
+    "of": 141,
+    "p99": 1604.341
+  },
+  "cases": 141,
+  "cases_per_second": 1.1678369320949555,
+  "found": null,
+  "image": "docker.io/library/redis:7.0.9",
+  "keys": "200007",
+  "reset": "a new machine from the point",
+  "root": "disk",
+  "seeds_from": 1,
+  "wide": false
+}

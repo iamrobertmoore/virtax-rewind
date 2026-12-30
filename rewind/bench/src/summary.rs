@@ -83,7 +83,8 @@ fn median_and(of: &Value, at: &str, other: &str) -> Result<String> {
 
 /// Each part of the README that is made here, by the name of its marks.
 pub fn parts(results: &Path) -> Result<Vec<(&'static str, String)>> {
-    let results = Results(results);
+    let metal = &results.join("bare-metal");
+    let (results, metal) = (Results(results), Results(metal));
     Ok(vec![
         ("headline", headline(&results)?),
         ("rates", rates(&results)?),
@@ -94,6 +95,8 @@ pub fn parts(results: &Path) -> Result<Vec<(&'static str, String)>> {
         ("search", search(&results)?),
         ("hunt", hunt(&results)?),
         ("checks", checks(&results)?),
+        ("metal-rates", metal_rates(&metal)?),
+        ("metal-rest", metal_rest(&metal)?),
     ])
 }
 
@@ -405,6 +408,132 @@ fn checks(results: &Results) -> Result<String> {
         "| Reasons to refuse, each brought about on purpose | {} of {} refused | `refusals.json` |",
         number(&refusals, "/refused")?,
         number(&refusals, "/of")?,
+    )?;
+    Ok(said)
+}
+
+/// The rates on the bare-metal server, with a row for new machines where my
+/// build is installed and nothing is rewound beside them.
+fn metal_rates(results: &Results) -> Result<String> {
+    let mut said = rates(results)?;
+    let alone = results.read("rates-alone")?;
+    writeln!(
+        said,
+        "| New machine, one at a time, with my build installed and no rewinds beside it | {} ms | {} ms | {} |",
+        median_and_p99(&alone, "/start_from_a_point/reset_ms")?,
+        median_and_p99(&alone, "/start_from_a_point/reset_and_work_ms")?,
+        short(number(&alone, "/start_from_a_point/per_second")?),
+    )?;
+    Ok(said)
+}
+
+/// What else was measured on the bare-metal server, the slowest of each too.
+fn metal_rest(results: &Results) -> Result<String> {
+    let mut said = String::from("| | Result |\n|---|---|\n");
+    let (mut rounds, mut clean) = (0.0, 0.0);
+    for batch in 1..=BATCHES {
+        let batch = results.read(&format!("clean-{batch:02}"))?;
+        rounds += number(&batch, "/rounds")?;
+        clean += number(&batch, "/clean")?;
+    }
+    writeln!(
+        said,
+        "| Rewinds checked from inside the machine | {} of {} clean |",
+        thousands(clean),
+        thousands(rounds),
+    )?;
+    let soak = results.read("soak")?;
+    ensure!(
+        soak["module_before"] == soak["module_after"],
+        "the host module holds other than it did before the soak"
+    );
+    writeln!(
+        said,
+        "| {} minutes with network load, captures and forks beside it | {} of {} clean; the call took {} ms at the median, {} ms at p99, {} ms at most, and the machine was held still for {} ms at most |",
+        short(number(&soak, "/seconds")? / 60.0),
+        thousands(number(&soak, "/clean")?),
+        thousands(number(&soak, "/rewinds")?),
+        short(number(&soak, "/times/call_ms/median")?),
+        short(number(&soak, "/times/call_ms/p99")?),
+        short(number(&soak, "/times/call_ms/most")?),
+        short(number(&soak, "/times/held_still_ms/most")?),
+    )?;
+    let kills = results.read("kills")?;
+    let disk = results.read("disk")?;
+    let tree = results.read("tree")?;
+    for (of, wrong) in [
+        (&kills, "a killed rewind left a machine half undone"),
+        (&disk, "a disk was not put back"),
+        (&tree, "a switch went wrong"),
+    ] {
+        ensure!(rows(of, "/failed")?.is_empty(), wrong);
+    }
+    writeln!(
+        said,
+        "| Rewinds with a process of virtax killed in them | {} of {} whole |",
+        number(&kills, "/whole")?,
+        number(&kills, "/rounds")?,
+    )?;
+    writeln!(
+        said,
+        "| Two disks written at random and put back | {} of {} the same |",
+        number(&disk, "/clean")?,
+        number(&disk, "/rounds")?,
+    )?;
+    writeln!(
+        said,
+        "| Switches between {} points of one tree | {} of {} whole; to a point of another machine {} ms, median / slowest |",
+        number(&tree, "/points")?,
+        number(&tree, "/whole")?,
+        number(&tree, "/switches")?,
+        median_and_slowest(&tree, "/to_another_machines_ms")?,
+    )?;
+    let branches = results.read("branches")?;
+    for branch in rows(&branches, "/by_what_each_branch_wrote")? {
+        let mib = number(branch, "/disk_mib_each")?;
+        if mib < 64.0 && (mib > 0.0 || number(branch, "/pages_each")? > 0.0) {
+            continue;
+        }
+        writeln!(
+            said,
+            "| A switch between branches that each wrote {} | {} ms, median / slowest; held still for {} ms at most; with a first command {} ms at the median, and a new machine with one {} ms |",
+            match mib > 0.0 {
+                true => format!("{mib} MiB of disk"),
+                false => "next to nothing".into(),
+            },
+            median_and_slowest(branch, "/call_ms")?,
+            short(number(branch, "/held_still_ms/most")?),
+            short(number(branch, "/until_first_exec_ms/median")?),
+            short(number(branch, "/new_machine_until_first_exec_ms/median")?),
+        )?;
+    }
+    for undone in rows(&disk, "/by_mib_written")? {
+        let mib = number(undone, "/mib")?;
+        if mib == 64.0 || mib == 1000.0 {
+            writeln!(
+                said,
+                "| A rewind that undoes {mib} MiB of disk | {} ms, median / slowest of {} |",
+                median_and_slowest(undone, "/call_ms")?,
+                number(undone, "/call_ms/of")?,
+            )?;
+        }
+    }
+    writeln!(
+        said,
+        "| The search | {} s with rewinds, {} s with new machines |",
+        short(number(&results.read("search-rewind")?, "/seconds")?),
+        short(number(&results.read("search-fresh")?, "/seconds")?),
+    )?;
+    let (found, fresh) = (results.read("hunt-rewind")?, results.read("hunt-fresh")?);
+    ensure!(
+        fresh["found"].is_null(),
+        "the hunt with new machines found the crash, and the README says it did not"
+    );
+    writeln!(
+        said,
+        "| The hunt | the crash after {} s with rewinds; with new machines {} cases in two minutes, too few to reach it |",
+        short(number(&found, "/found/after_seconds")?),
+        number(&fresh, "/cases")?,
     )?;
     Ok(said)
 }

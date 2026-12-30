@@ -1,0 +1,28 @@
+{
+  "failed": [],
+  "held_still_us": {
+    "median": 218743,
+    "p99": 2292163
+  },
+  "hibernated_and_woken_after": 9,
+  "machines": 3,
+  "machines_made_after": 4,
+  "points": 10,
+  "root": "disk",
+  "switches": 91,
+  "to_another_machines_ms": {
+    "least": 41.044,
+    "median": 440.614,
+    "most": 2874.44,
+    "of": 60,
+    "p99": 2874.44
+  },
+  "to_its_own_points_ms": {
+    "least": 32.645,
+    "median": 367.533,
+    "most": 2118.056,
+    "of": 31,
+    "p99": 2118.056
+  },
+  "whole": 91
+}

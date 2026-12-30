@@ -1,0 +1,20 @@
+{
+  "commit": "0949477a057a8aeaccd7bcf9071afb6668a82119",
+  "machine": "Scaleway, bare metal",
+  "processor": "Intel(R) Xeon(R) CPU E5-2640 v3 @ 2.60GHz",
+  "sockets": "2",
+  "cores_per_socket": "8",
+  "threads": "32",
+  "memory_gib": 252,
+  "disks": "MTFDDAK1T0TBN 953.9G Micron_1100_MTFD 953.9G",
+  "kernel": "7.0.0-56-generic",
+  "system": "Ubuntu 26.04.1 LTS",
+  "began": "2026-12-29T23:58:05+00:00",
+  "sha256": {
+    "/usr/local/bin/virtax-worker": "b8421b15e5d60d80129f00359368e119c089a277179b8b06683ccd8d40426f86",
+    "/usr/local/bin/virtax-vmm": "f232db4d131e1a34bb87c6106f9e3a64c43f15d4486930e20d68347a83a85772",
+    "/usr/local/bin/virtax-control": "e61c98c2b08ef78172a0d5eb9b9c16f933099af12cddffbdc9829d1805a93cd0",
+    "/lib/modules/7.0.0-56-generic/updates/dkms/virtax_host.ko.zst": "32b3e7956690f3e446e205c05208f61f509d0e6c1df1601e16084c477160db94",
+    "/home/ubuntu/rewind/target/release/build/virtax-host-module/fb0e45cd4053b44a/out/module/virtax_host.ko": "f6ad08eaf92cd99c8924d7fe1b12f7cd731c8e9a6137c8ebeea7a93e46a6c1f4"
+  }
+}

@@ -1,0 +1,382 @@
+{
+  "by_what_each_branch_wrote": [
+    {
+      "call_ms": {
+        "least": 75.446,
+        "median": 129.534,
+        "most": 182.47,
+        "of": 20,
+        "p99": 182.47
+      },
+      "disk_mib_each": 0,
+      "held_still_ms": {
+        "least": 12.23,
+        "median": 14.097,
+        "most": 23.73,
+        "of": 20,
+        "p99": 23.73
+      },
+      "new_machine_until_first_exec_ms": {
+        "least": 333.894,
+        "median": 391.09,
+        "most": 998.292,
+        "of": 5,
+        "p99": 998.292
+      },
+      "pages_changed_median": 5980,
+      "pages_each": 0,
+      "to_where_it_is_call_ms": {
+        "least": 10.632,
+        "median": 12.361,
+        "most": 56.408,
+        "of": 20,
+        "p99": 56.408
+      },
+      "to_where_it_is_until_first_exec_ms": {
+        "least": 23.822,
+        "median": 33.912,
+        "most": 79.763,
+        "of": 20,
+        "p99": 79.763
+      },
+      "until_first_exec_ms": {
+        "least": 97.553,
+        "median": 164.282,
+        "most": 282.512,
+        "of": 20,
+        "p99": 282.512
+      }
+    },
+    {
+      "call_ms": {
+        "least": 78.613,
+        "median": 131.317,
+        "most": 640.472,
+        "of": 20,
+        "p99": 640.472
+      },
+      "disk_mib_each": 0,
+      "held_still_ms": {
+        "least": 12.065,
+        "median": 14.491,
+        "most": 35.476,
+        "of": 20,
+        "p99": 35.476
+      },
+      "new_machine_until_first_exec_ms": {
+        "least": 347.865,
+        "median": 411.224,
+        "most": 748.375,
+        "of": 5,
+        "p99": 748.375
+      },
+      "pages_changed_median": 7315,
+      "pages_each": 1000,
+      "to_where_it_is_call_ms": {
+        "least": 11.643,
+        "median": 13.28,
+        "most": 50.133,
+        "of": 20,
+        "p99": 50.133
+      },
+      "to_where_it_is_until_first_exec_ms": {
+        "least": 31.094,
+        "median": 34.903,
+        "most": 129.464,
+        "of": 20,
+        "p99": 129.464
+      },
+      "until_first_exec_ms": {
+        "least": 100.588,
+        "median": 161.328,
+        "most": 662.287,
+        "of": 20,
+        "p99": 662.287
+      }
+    },
+    {
+      "call_ms": {
+        "least": 93.471,
+        "median": 130.691,
+        "most": 182.282,
+        "of": 20,
+        "p99": 182.282
+      },
+      "disk_mib_each": 0,
+      "held_still_ms": {
+        "least": 15.401,
+        "median": 17.481,
+        "most": 29.193,
+        "of": 20,
+        "p99": 29.193
+      },
+      "new_machine_until_first_exec_ms": {
+        "least": 351.865,
+        "median": 457.82,
+        "most": 849.103,
+        "of": 5,
+        "p99": 849.103
+      },
+      "pages_changed_median": 16872,
+      "pages_each": 10000,
+      "to_where_it_is_call_ms": {
+        "least": 11.32,
+        "median": 11.787,
+        "most": 52.118,
+        "of": 20,
+        "p99": 52.118
+      },
+      "to_where_it_is_until_first_exec_ms": {
+        "least": 26.432,
+        "median": 31.496,
+        "most": 123.294,
+        "of": 20,
+        "p99": 123.294
+      },
+      "until_first_exec_ms": {
+        "least": 117.596,
+        "median": 164.618,
+        "most": 241.284,
+        "of": 20,
+        "p99": 241.284
+      }
+    },
+    {
+      "call_ms": {
+        "least": 169.783,
+        "median": 301.953,
+        "most": 1113.624,
+        "of": 20,
+        "p99": 1113.624
+      },
+      "disk_mib_each": 0,
+      "held_still_ms": {
+        "least": 35.992,
+        "median": 47.354,
+        "most": 243.173,
+        "of": 20,
+        "p99": 243.173
+      },
+      "new_machine_until_first_exec_ms": {
+        "least": 349.673,
+        "median": 428.771,
+        "most": 1096.685,
+        "of": 5,
+        "p99": 1096.685
+      },
+      "pages_changed_median": 61747,
+      "pages_each": 50000,
+      "to_where_it_is_call_ms": {
+        "least": 11.613,
+        "median": 14.353,
+        "most": 68.01,
+        "of": 20,
+        "p99": 68.01
+      },
+      "to_where_it_is_until_first_exec_ms": {
+        "least": 26.121,
+        "median": 34.487,
+        "most": 206.987,
+        "of": 20,
+        "p99": 206.987
+      },
+      "until_first_exec_ms": {
+        "least": 197.535,
+        "median": 329.734,
+        "most": 1133.121,
+        "of": 20,
+        "p99": 1133.121
+      }
+    },
+    {
+      "call_ms": {
+        "least": 70.051,
+        "median": 117.436,
+        "most": 172.247,
+        "of": 20,
+        "p99": 172.247
+      },
+      "disk_mib_each": 1,
+      "held_still_ms": {
+        "least": 13.465,
+        "median": 15.697,
+        "most": 47.018,
+        "of": 20,
+        "p99": 47.018
+      },
+      "new_machine_until_first_exec_ms": {
+        "least": 324.563,
+        "median": 356.904,
+        "most": 999.586,
+        "of": 5,
+        "p99": 999.586
+      },
+      "pages_changed_median": 10334,
+      "pages_each": 0,
+      "to_where_it_is_call_ms": {
+        "least": 10.688,
+        "median": 12.774,
+        "most": 31.279,
+        "of": 20,
+        "p99": 31.279
+      },
+      "to_where_it_is_until_first_exec_ms": {
+        "least": 29.406,
+        "median": 34.038,
+        "most": 51.874,
+        "of": 20,
+        "p99": 51.874
+      },
+      "until_first_exec_ms": {
+        "least": 86.918,
+        "median": 154.205,
+        "most": 262.375,
+        "of": 20,
+        "p99": 262.375
+      }
+    },
+    {
+      "call_ms": {
+        "least": 107.829,
+        "median": 243.139,
+        "most": 551.566,
+        "of": 20,
+        "p99": 551.566
+      },
+      "disk_mib_each": 16,
+      "held_still_ms": {
+        "least": 38.354,
+        "median": 55.277,
+        "most": 460.205,
+        "of": 20,
+        "p99": 460.205
+      },
+      "new_machine_until_first_exec_ms": {
+        "least": 304.524,
+        "median": 380.556,
+        "most": 696.705,
+        "of": 5,
+        "p99": 696.705
+      },
+      "pages_changed_median": 7040,
+      "pages_each": 0,
+      "to_where_it_is_call_ms": {
+        "least": 11.866,
+        "median": 12.616,
+        "most": 32.109,
+        "of": 20,
+        "p99": 32.109
+      },
+      "to_where_it_is_until_first_exec_ms": {
+        "least": 31.384,
+        "median": 33.476,
+        "most": 54.5,
+        "of": 20,
+        "p99": 54.5
+      },
+      "until_first_exec_ms": {
+        "least": 131.638,
+        "median": 267.385,
+        "most": 579.092,
+        "of": 20,
+        "p99": 579.092
+      }
+    },
+    {
+      "call_ms": {
+        "least": 278.047,
+        "median": 2070.843,
+        "most": 6086.501,
+        "of": 20,
+        "p99": 6086.501
+      },
+      "disk_mib_each": 64,
+      "held_still_ms": {
+        "least": 103.678,
+        "median": 495.045,
+        "most": 5030.776,
+        "of": 20,
+        "p99": 5030.776
+      },
+      "new_machine_until_first_exec_ms": {
+        "least": 348.064,
+        "median": 357.623,
+        "most": 874.49,
+        "of": 5,
+        "p99": 874.49
+      },
+      "pages_changed_median": 8623,
+      "pages_each": 0,
+      "to_where_it_is_call_ms": {
+        "least": 12.561,
+        "median": 15.833,
+        "most": 869.686,
+        "of": 20,
+        "p99": 869.686
+      },
+      "to_where_it_is_until_first_exec_ms": {
+        "least": 34.447,
+        "median": 38.507,
+        "most": 1089.951,
+        "of": 20,
+        "p99": 1089.951
+      },
+      "until_first_exec_ms": {
+        "least": 299.374,
+        "median": 2346.807,
+        "most": 6109.769,
+        "of": 20,
+        "p99": 6109.769
+      }
+    },
+    {
+      "call_ms": {
+        "least": 534.459,
+        "median": 6315.582,
+        "most": 22890.103,
+        "of": 20,
+        "p99": 22890.103
+      },
+      "disk_mib_each": 256,
+      "held_still_ms": {
+        "least": 408.394,
+        "median": 5732.737,
+        "most": 20755.951,
+        "of": 20,
+        "p99": 20755.951
+      },
+      "new_machine_until_first_exec_ms": {
+        "least": 272.884,
+        "median": 387.791,
+        "most": 761.665,
+        "of": 5,
+        "p99": 761.665
+      },
+      "pages_changed_median": 7691,
+      "pages_each": 0,
+      "to_where_it_is_call_ms": {
+        "least": 13.367,
+        "median": 17.613,
+        "most": 124.211,
+        "of": 20,
+        "p99": 124.211
+      },
+      "to_where_it_is_until_first_exec_ms": {
+        "least": 32.724,
+        "median": 37.641,
+        "most": 144.728,
+        "of": 20,
+        "p99": 144.728
+      },
+      "until_first_exec_ms": {
+        "least": 567.808,
+        "median": 6433.911,
+        "most": 22913.319,
+        "of": 20,
+        "p99": 22913.319
+      }
+    }
+  ],
+  "root": "disk",
+  "rounds": 20
+}

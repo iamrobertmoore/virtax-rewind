@@ -1,0 +1,50 @@
+{
+  "at_once": 4,
+  "rewind": {
+    "per_second": 174.01989243057704,
+    "reset_and_work_ms": {
+      "least": 14.6,
+      "median": 21.693,
+      "most": 551.837,
+      "of": 7050,
+      "p99": 45.548
+    },
+    "reset_ms": {
+      "least": 5.133,
+      "median": 7.73,
+      "most": 299.919,
+      "of": 7050,
+      "p99": 25.176
+    }
+  },
+  "root": "disk",
+  "seconds_each": 60,
+  "start_from_a_point": {
+    "per_second": 2.9582830296197553,
+    "per_second_were_removal_free": 8.018114234939834,
+    "reset_and_work_ms": {
+      "least": 142.529,
+      "median": 494.741,
+      "most": 1959.986,
+      "of": 183,
+      "p99": 1950.258
+    },
+    "reset_ms": {
+      "least": 115.153,
+      "median": 461.907,
+      "most": 1858.89,
+      "of": 183,
+      "p99": 1858.792
+    },
+    "reset_work_and_removal_ms": {
+      "least": 387.495,
+      "median": 1417.935,
+      "most": 2976.114,
+      "of": 183,
+      "p99": 2766.017
+    }
+  },
+  "work": {
+    "writes_mib": 4
+  }
+}

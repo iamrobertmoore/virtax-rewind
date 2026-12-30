@@ -1,0 +1,37 @@
+{
+  "call_ms": {
+    "least": 8.711,
+    "median": 13.337,
+    "most": 215.937,
+    "of": 1000,
+    "p99": 16.213
+  },
+  "call_of_one_in_256_that_drops_every_page_ms": {
+    "least": 10.133,
+    "median": 11.166,
+    "most": 11.657,
+    "of": 3,
+    "p99": 11.657
+  },
+  "clean": 1000,
+  "held_still_ms": {
+    "least": 6.988,
+    "median": 11.286,
+    "most": 213.625,
+    "of": 1000,
+    "p99": 13.63
+  },
+  "not_clean": [],
+  "pages_median": 5411,
+  "root": "disk",
+  "rounds": 1000,
+  "until_the_machine_said_what_it_has_ms": {
+    "least": 48.914,
+    "median": 65.213,
+    "most": 289.403,
+    "of": 1000,
+    "p99": 87.173
+  },
+  "vmm_process": "the same throughout",
+  "written_mib": 4
+}

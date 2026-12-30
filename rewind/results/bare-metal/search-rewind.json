@@ -1,0 +1,24 @@
+{
+  "keys": 200000,
+  "root": "disk",
+  "seconds": 69.9,
+  "seed": 1,
+  "states_looked_at_again_and_the_same": 31,
+  "steps": 30,
+  "tries_of_each_step": 8,
+  "tries_per_second": 3.43,
+  "until_a_capture_answers_ms": {
+    "least": 21.9,
+    "median": 89.215,
+    "most": 432.092,
+    "of": 91,
+    "p99": 432.092
+  },
+  "until_a_try_is_done_ms": {
+    "least": 22.82,
+    "median": 126.889,
+    "most": 1276.366,
+    "of": 240,
+    "p99": 919.1
+  }
+}

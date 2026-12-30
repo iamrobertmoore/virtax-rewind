@@ -1,0 +1,33 @@
+{
+  "at_once": 1,
+  "root": "memory",
+  "seconds_each": 60,
+  "start_from_a_point": {
+    "per_second": 1.4212879639125924,
+    "per_second_were_removal_free": 3.2527478334604147,
+    "reset_and_work_ms": {
+      "least": 196.114,
+      "median": 300.389,
+      "most": 477.621,
+      "of": 86,
+      "p99": 477.621
+    },
+    "reset_ms": {
+      "least": 157.788,
+      "median": 260.406,
+      "most": 432.235,
+      "of": 86,
+      "p99": 432.235
+    },
+    "reset_work_and_removal_ms": {
+      "least": 504.044,
+      "median": 684.272,
+      "most": 1871.351,
+      "of": 86,
+      "p99": 1871.351
+    }
+  },
+  "work": {
+    "writes_mib": 4
+  }
+}

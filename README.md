@@ -171,7 +171,45 @@ The machine's size matters far less. With 1,000 pages written, in machines that 
 | 12 GiB | 15,852 | 14 / 15 ms | 31 ms | 403 ms |
 <!-- /by-size -->
 
-Measured on one Google Cloud `n2-standard-8` (8 vCPUs, 32 GB, nested virtualisation), so expect other figures on bare metal. [`environment.json`](rewind/results/environment.json) has the processor, the kernel, the commit and the hashes of what ran. These tables are written from [`rewind/results`](rewind/results) by `rewind-bench summary`, and a test fails if the two disagree.
+Measured on one Google Cloud `n2-standard-8` (8 vCPUs, 32 GB, nested virtualisation), and [once more on bare metal](#on-a-bare-metal-server). [`environment.json`](rewind/results/environment.json) has the processor, the kernel, the commit and the hashes of what ran. These tables are written from [`rewind/results`](rewind/results) by `rewind-bench summary`, and a test fails if the two disagree.
+
+### On a bare-metal server
+
+The same harness on a rented server without a hypervisor under it: two Intel Xeon E5-2640 v3 (16 cores, 32 threads), 252 GiB of memory, two 1 TB SATA SSDs as a mirror, Ubuntu 26.04.1 with Linux 7.0. The mirror's first copy was done before the run began, and nothing else ran beside it. The released virtax was measured first, on the same server:
+
+<!-- metal-rates -->
+| | Reset, median / p99 | Reset and work, median / p99 | Resets a second |
+|---|---|---|---|
+| Rewind, one at a time | 9.8 / 14 ms | 27 / 40 ms | 36 |
+| New machine from the point, one at a time | 110 / 182 ms | 145 / 205 ms | 2.8 |
+| New machine, one at a time, not counting its removal | | | 6.7 |
+| Rewind, four at a time | 7.7 / 25 ms | 22 / 46 ms | 174 |
+| New machine from the point, four at a time | 462 / 1,859 ms | 495 / 1,950 ms | 3.0 |
+| New machine, four at a time, not counting its removal | | | 8.0 |
+| New machine, one at a time, on virtax v0.1.25 as released | 125 / 671 ms | 158 / 716 ms | 2.4 |
+| New machine, one at a time, with my build installed and no rewinds beside it | 263 / 437 ms | 286 / 473 ms | 1.1 |
+<!-- /metal-rates -->
+
+New machines took longer by themselves with my build installed than on the released virtax, and less time in turns with rewinds. Their times vary a lot on this server and I don't know what makes the difference, so I can't rule out that my build slows them there.
+
+<!-- metal-rest -->
+| | Result |
+|---|---|
+| Rewinds checked from inside the machine | 10,000 of 10,000 clean |
+| 60 minutes with network load, captures and forks beside it | 20,373 of 20,373 clean; the call took 14 ms at the median, 276 ms at p99, 1,149 ms at most, and the machine was held still for 808 ms at most |
+| Rewinds with a process of virtax killed in them | 200 of 200 whole |
+| Two disks written at random and put back | 200 of 200 the same |
+| Switches between 10 points of one tree | 91 of 91 whole; to a point of another machine 441 / 2,874 ms, median / slowest |
+| A switch between branches that each wrote next to nothing | 130 / 182 ms, median / slowest; held still for 24 ms at most; with a first command 164 ms at the median, and a new machine with one 391 ms |
+| A switch between branches that each wrote 64 MiB of disk | 2,071 / 6,087 ms, median / slowest; held still for 5,031 ms at most; with a first command 2,347 ms at the median, and a new machine with one 358 ms |
+| A switch between branches that each wrote 256 MiB of disk | 6,316 / 22,890 ms, median / slowest; held still for 20,756 ms at most; with a first command 6,434 ms at the median, and a new machine with one 388 ms |
+| A rewind that undoes 64 MiB of disk | 96 / 295 ms, median / slowest of 10 |
+| A rewind that undoes 1000 MiB of disk | 7,682 / 22,116 ms, median / slowest of 10 |
+| The search | 70 s with rewinds, 198 s with new machines |
+| The hunt | the crash after 2.0 s with rewinds; with new machines 141 cases in two minutes, too few to reach it |
+<!-- /metal-rest -->
+
+Switches that change disks are slower here than on the cloud server: with 64 MiB on each branch 2.1 s at the median against 0.6. From there on a new machine is far quicker, and with 256 MiB the machine stands still for most of the switch. The files are in [`rewind/results/bare-metal`](rewind/results/bare-metal).
 
 ## What happens to connections
 
@@ -239,7 +277,7 @@ rewind-bench hunt --seed 1 --reset rewind --out hunt-rewind.json
 - If the host loses power halfway through undoing the disks, or the worker and the machine's monitor are both killed then, the disks can hold a mix of then and now. The kill test killed both in 40 of its rounds, at random moments with 48 MiB to undo, and never got one, but nothing rules it out. If it happens, start a new machine from the point.
 - A machine that got a disk, a net, processors or memory since the point is refused.
 - `VIRTAX_ROOT=memory` keeps files under `/` in the machine's memory and off its disk, which makes undoing them faster. It holds at most half of that memory, and the files are gone when the machine stops.
-- x86-64 only. On Arm the call answers that it can't. My server has Intel processors; on AMD I've only run `rewind/try-state`, on GitHub's runners.
+- x86-64 only. On Arm the call answers that it can't. Both my servers have Intel processors; on AMD I've only run `rewind/try-state`, on GitHub's runners.
 - The name `rewind` is my proposal; the choice is virtax's.
 - It's a patch set on virtax v0.1.25 (`b04059eb6`), tested on Linux 7.0. v0.1.26 came out while I was building, and I haven't moved to it.
 
