@@ -190,7 +190,18 @@ The same harness on a rented server without a hypervisor under it: two Intel Xeo
 | New machine, one at a time, with my build installed and no rewinds beside it | 263 / 437 ms | 286 / 473 ms | 1.1 |
 <!-- /metal-rates -->
 
-New machines took longer by themselves with my build installed than on the released virtax, and less time in turns with rewinds. Their times vary a lot on this server and I don't know what makes the difference, so I can't rule out that my build slows them there.
+By themselves, new machines took twice as long with my build installed as on the released virtax. So right after that run I measured them again on the same server, installing one and then the other:
+
+<!-- metal-turns -->
+| New machines, one at a time, in the order they ran | Reset, median / p99 | Reset and work, median / p99 | Resets a second |
+|---|---|---|---|
+| virtax v0.1.25 as released | 136 / 359 ms | 166 / 390 ms | 2.0 |
+| my build | 133 / 365 ms | 163 / 402 ms | 2.2 |
+| virtax v0.1.25 as released | 236 / 457 ms | 281 / 476 ms | 1.2 |
+| my build | 126 / 158 ms | 159 / 190 ms | 2.7 |
+<!-- /metal-turns -->
+
+The released virtax had a slow run too, so this server is slow at times without my build. I don't know why, and two runs of each are too few to show a small difference.
 
 <!-- metal-rest -->
 | | Result |

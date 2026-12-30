@@ -1,0 +1,33 @@
+{
+  "at_once": 1,
+  "root": "disk",
+  "seconds_each": 60,
+  "start_from_a_point": {
+    "per_second": 1.9731677322845869,
+    "per_second_were_removal_free": 4.95972816606441,
+    "reset_and_work_ms": {
+      "least": 138.656,
+      "median": 166.497,
+      "most": 573.28,
+      "of": 121,
+      "p99": 390.257
+    },
+    "reset_ms": {
+      "least": 103.229,
+      "median": 135.969,
+      "most": 538.727,
+      "of": 121,
+      "p99": 358.697
+    },
+    "reset_work_and_removal_ms": {
+      "least": 326.492,
+      "median": 371.49,
+      "most": 2333.942,
+      "of": 121,
+      "p99": 1131.935
+    }
+  },
+  "work": {
+    "writes_mib": 4
+  }
+}

@@ -96,6 +96,7 @@ pub fn parts(results: &Path) -> Result<Vec<(&'static str, String)>> {
         ("hunt", hunt(&results)?),
         ("checks", checks(&results)?),
         ("metal-rates", metal_rates(&metal)?),
+        ("metal-turns", metal_turns(&metal)?),
         ("metal-rest", metal_rest(&metal)?),
     ])
 }
@@ -424,6 +425,30 @@ fn metal_rates(results: &Results) -> Result<String> {
         median_and_p99(&alone, "/start_from_a_point/reset_and_work_ms")?,
         short(number(&alone, "/start_from_a_point/per_second")?),
     )?;
+    Ok(said)
+}
+
+/// New machines on the bare-metal server, the released virtax and my build
+/// installed in turns, in the order they ran.
+fn metal_turns(results: &Results) -> Result<String> {
+    let mut said = String::from(
+        "| New machines, one at a time, in the order they ran | Reset, median / p99 | Reset and work, median / p99 | Resets a second |\n|---|---|---|---|\n",
+    );
+    for turn in 1..=2 {
+        for (file, name) in [
+            ("stock", "virtax v0.1.25 as released"),
+            ("mine", "my build"),
+        ] {
+            let rates = results.read(&format!("turn-{turn}-{file}"))?;
+            writeln!(
+                said,
+                "| {name} | {} ms | {} ms | {} |",
+                median_and_p99(&rates, "/start_from_a_point/reset_ms")?,
+                median_and_p99(&rates, "/start_from_a_point/reset_and_work_ms")?,
+                short(number(&rates, "/start_from_a_point/per_second")?),
+            )?;
+        }
+    }
     Ok(said)
 }
 
