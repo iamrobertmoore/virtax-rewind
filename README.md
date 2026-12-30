@@ -294,7 +294,7 @@ rewind-bench hunt --seed 1 --reset rewind --out hunt-rewind.json
 
 ## What is mine and what is virtax's
 
-virtax is by Azin Tech Operating Company B.V. and its README is [there](https://github.com/boxd-sh/virtax/blob/v0.1.25/README.md). Everything after the tag `v0.1.25` is what I wrote during the hackathon: [the whole difference](https://github.com/iamrobertmoore/virtax-rewind/compare/v0.1.25...main).
+virtax is by Azin Tech Operating Company B.V. and its README is [there](https://github.com/boxd-sh/virtax/blob/v0.1.25/README.md). Everything after the tag `v0.1.25` is what I wrote during the hackathon, except one change to virtax's storage tests that I took from v0.1.26 (`550b6a321`), so that they pass on a slow disk: [the whole difference](https://github.com/iamrobertmoore/virtax-rewind/compare/v0.1.25...main).
 
 | Part | Where | Licence |
 |---|---|---|
