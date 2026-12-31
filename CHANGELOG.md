@@ -4,9 +4,12 @@ What is changed here against virtax v0.1.25. virtax's own changes are in its rel
 
 ## Unreleased
 
+- A disk goes back to the machine's latest point with one record at the end of its log, however much was written since. It used to be copied back, up to 1 GiB. Going to another point still copies what this machine's own frozen layers don't have, and only that counts towards the 1 GiB.
+- virtax v0.1.25 as released can't read that record. `rewind/install --undo` stops where a machine was rewound, and says what to remove first.
+- The storage server keeps the last segment the pool has of a layer's log. Without it, a layer that was undone, left idle and opened on another worker could lose what was written to it next.
 - A machine that goes from point to point with `--to` gives up the pages it keeps every 256th rewind, as one that goes back to one point does. It used to begin counting again at each switch, and kept them.
 - `rewind/try-module` runs the tests of `rebase` too, and `rewind/try-state` sends two machines through a tree of points, so both are tried on every push to `main`.
-- The README says more closely what was measured, and that a restarted storage server forgets what it undid.
+- The README says more closely what was measured.
 
 ## v0.1.0
 
