@@ -6,11 +6,11 @@
     },
     {
       "case": "APointBegunElsewhere",
-      "why": "it cannot go to pnt_0fa71217f1ee010c4d1f: their memory did not begin as the same"
+      "why": "it cannot go to pnt_91af4ac098687708c8a2: their memory did not begin as the same"
     },
     {
-      "case": "TooMuchWritten",
-      "why": "it wrote 1100 MiB to its disks since, and at most 1024 are undone"
+      "case": "TooMuchToCopy",
+      "why": "1100 MiB of its disks would have to be copied, and at most 1024 are"
     },
     {
       "case": "ADiskSince",

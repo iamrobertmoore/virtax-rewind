@@ -1,40 +1,39 @@
 {
   "alone_ms": {
     "rewind": {
-      "least": 57.466,
-      "median": 60.232,
-      "most": 123.912,
+      "least": 9.35,
+      "median": 9.601,
+      "most": 10.265,
       "of": 10,
-      "p99": 123.912
+      "p99": 10.265
     },
     "switch": {
-      "least": 272.499,
-      "median": 420.667,
-      "most": 641.676,
+      "least": 199.608,
+      "median": 264.227,
+      "most": 360.39,
       "of": 10,
-      "p99": 641.676
+      "p99": 360.39
     }
   },
   "came_to": {
     "storage server": {
-      "put back": 15,
-      "ran on as it was": 5
+      "put back": 18,
+      "ran on as it was": 2
     },
     "storage server in a switch": {
       "put back": 18,
       "ran on as it was": 2
     },
     "vmm": {
-      "started again from its disk as it was": 7,
-      "started again from the point's disk": 13
+      "started again from its disk as it was": 8,
+      "started again from the point's disk": 12
     },
     "vmm in a switch": {
-      "started again from its disk as it was": 1,
-      "started again from the point's disk": 19
+      "started again from its disk as it was": 2,
+      "started again from the point's disk": 18
     },
     "worker": {
-      "put back": 18,
-      "ran on as it was": 2
+      "put back": 20
     },
     "worker and storage server": {
       "put back": 16,
@@ -44,12 +43,12 @@
       "put back": 20
     },
     "worker and vmm": {
-      "started again from its disk as it was": 2,
-      "started again from the point's disk": 18
+      "started again from its disk as it was": 6,
+      "started again from the point's disk": 14
     },
     "worker and vmm in a switch": {
-      "started again from its disk as it was": 1,
-      "started again from the point's disk": 19
+      "started again from its disk as it was": 2,
+      "started again from the point's disk": 18
     },
     "worker in a switch": {
       "put back": 19,

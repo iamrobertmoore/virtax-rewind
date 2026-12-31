@@ -1,4 +1,4 @@
 no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000 VIRTAX_TRY_CPUS=4
 virtax-try: wrong reads in 1000 rewinds each of 4 processors, by what was left undone: {"Nothing": 0, "Translations": 0}
 test no_processor_reads_through_page_tables_of_the_time_given_up ... ok
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 39.85s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 42.57s

@@ -1,8 +1,8 @@
 {
   "failed": [],
   "held_still_us": {
-    "median": 67180,
-    "p99": 349119
+    "median": 56547,
+    "p99": 262870
   },
   "hibernated_and_woken_after": 29,
   "machines": 3,
@@ -11,18 +11,18 @@
   "root": "disk",
   "switches": 291,
   "to_another_machines_ms": {
-    "least": 20.776,
-    "median": 105.254,
-    "most": 1091.303,
+    "least": 15.938,
+    "median": 96.109,
+    "most": 824.973,
     "of": 195,
-    "p99": 771.217
+    "p99": 544.403
   },
   "to_its_own_points_ms": {
-    "least": 21.955,
-    "median": 90.285,
-    "most": 606.723,
+    "least": 10.517,
+    "median": 74.123,
+    "most": 465.927,
     "of": 96,
-    "p99": 606.723
+    "p99": 465.927
   },
   "whole": 291
 }

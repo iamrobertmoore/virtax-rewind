@@ -1,24 +1,24 @@
 {
   "keys": 200000,
   "root": "disk",
-  "seconds": 62.5,
+  "seconds": 60.1,
   "seed": 1,
   "states_looked_at_again_and_the_same": 31,
   "steps": 30,
   "tries_of_each_step": 8,
-  "tries_per_second": 3.84,
+  "tries_per_second": 3.99,
   "until_a_capture_answers_ms": {
-    "least": 3.676,
-    "median": 4.649,
-    "most": 60.221,
+    "least": 4.023,
+    "median": 4.896,
+    "most": 36.753,
     "of": 91,
-    "p99": 60.221
+    "p99": 36.753
   },
   "until_a_try_is_done_ms": {
-    "least": 197.61,
-    "median": 247.23,
-    "most": 625.968,
+    "least": 202.296,
+    "median": 240.837,
+    "most": 605.887,
     "of": 240,
-    "p99": 478.941
+    "p99": 362.462
   }
 }

@@ -1,25 +1,25 @@
 {
   "case_ms": {
-    "least": 237.619,
-    "median": 282.417,
-    "most": 327.224,
+    "least": 231.626,
+    "median": 288.71,
+    "most": 562.655,
     "of": 218,
-    "p99": 325.69
+    "p99": 350.251
   },
   "cases": 184,
-  "cases_per_second": 3.5756342734781144,
+  "cases_per_second": 3.499416022341963,
   "found": {
     "after_cases": 184,
-    "after_seconds": 51.459400897,
+    "after_seconds": 52.580201079,
     "commands": [
       "MSETNX new -1 new -1 new 7"
     ],
     "cut_down_in": 24,
     "log": [
       "=== REDIS BUG REPORT START: Cut & paste starting from here ===",
-      "2:M 29 Dec 2026 18:46:17.468 # === ASSERTION FAILED OBJECT CONTEXT ===",
-      "2:M 29 Dec 2026 18:46:17.468 # === ASSERTION FAILED ===",
-      "2:M 29 Dec 2026 18:46:17.468 # ==> db.c:191 'de != NULL' is not true"
+      "2:M 31 Dec 2026 13:27:50.925 # === ASSERTION FAILED OBJECT CONTEXT ===",
+      "2:M 31 Dec 2026 13:27:50.925 # === ASSERTION FAILED ===",
+      "2:M 31 Dec 2026 13:27:50.925 # ==> db.c:191 'de != NULL' is not true"
     ],
     "played_again_the_same": 10,
     "seed": 184
