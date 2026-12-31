@@ -1,0 +1,70 @@
+What the terminals of the video printed, recorded on 29 December 2026 on the cloud server of environment.json. Other runs than those the tables are from.
+
+== A Redis crashed and brought back for 20 seconds, by new machines from the point (the picture is of a moment before the end)
+{
+  "brought_back": 50,
+  "keys": "200007",
+  "per_second": 2.4991083134054715,
+  "reset": "a new machine from the point",
+  "seconds": 20,
+  "until_dbsize_ms": {
+    "least": 188.76,
+    "median": 208.754,
+    "most": 288.33,
+    "of": 50,
+    "p99": 288.33
+  }
+}
+
+== The same, by rewinds
+{
+  "brought_back": 462,
+  "keys": "200007",
+  "per_second": 23.093198387990626,
+  "reset": "rewind",
+  "seconds": 20,
+  "until_dbsize_ms": {
+    "least": 22.719,
+    "median": 31.34,
+    "most": 129.978,
+    "of": 462,
+    "p99": 85.942
+  }
+}
+
+== Wrong pages read through page tables of the time given up, a machine with one processor
+1,000 rewinds with the fix, then 1,000 without it
+
+with the fix     0 wrong pages read
+without it     167 wrong pages read
+
+test no_processor_reads_through_page_tables_of_the_time_given_up ... ok
+
+== One thing left undone on purpose
+Page left undone on purpose. Found: pages [1065000], state []
+Register left undone on purpose. Found: pages [], state ["processor 0: regs"]
+Queue left undone on purpose. Found: pages [], state ["root: queue 0", "root: transport", "root: the rest"]
+Page left undone on purpose. Found: pages [4c01000], state []
+Register left undone on purpose. Found: pages [], state ["processor 0: regs"]
+Queue left undone on purpose. Found: pages [], state ["root: queue 1", "root: transport", "root: the rest"]
+Page left undone on purpose. Found: pages [4d95000], state []
+Register left undone on purpose. Found: pages [], state ["processor 0: regs"]
+Queue left undone on purpose. Found: pages [], state ["root: queue 0", "root: transport", "root: the rest"]
+Page left undone on purpose. Found: pages [3ef30000], state []
+Register left undone on purpose. Found: pages [], state ["processor 0: regs"]
+Queue left undone on purpose. Found: pages [], state ["root: queue 0", "root: transport", "root: the rest"]
+Page left undone on purpose. Found: pages [2cfa000], state []
+Register left undone on purpose. Found: pages [], state ["processor 0: regs"]
+Queue left undone on purpose. Found: pages [], state ["root: queue 0", "root: transport", "root: the rest"]
+Page left undone on purpose. Found: pages [26eb000], state []
+Register left undone on purpose. Found: pages [], state ["processor 0: regs"]
+Queue left undone on purpose. Found: pages [], state ["root: queue 0", "root: transport", "root: the rest"]
+Page left undone on purpose. Found: pages [13e67000], state []
+Register left undone on purpose. Found: pages [], state ["processor 0: regs"]
+Queue left undone on purpose. Found: pages [], state ["root: queue 0", "root: transport", "root: the rest"]
+Page left undone on purpose. Found: pages [12c6000], state []
+Register left undone on purpose. Found: pages [], state ["processor 0: regs"]
+Queue left undone on purpose. Found: pages [], state ["root: queue 0", "root: transport", "root: the rest"]
+left undone, Page: found 8 of 8
+left undone, Queue: found 8 of 8
+left undone, Register: found 8 of 8

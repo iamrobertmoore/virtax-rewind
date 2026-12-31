@@ -3,7 +3,8 @@
 # and looks it over whole after each time: every byte of its memory, its
 # registers, its devices and their queues. Then it leaves one thing undone on
 # purpose, which must be found, and tries what a processor remembers of page
-# tables that are no longer there.
+# tables that are no longer there. Last, two machines go to points of the tree
+# they grow, their own and each other's, looked over whole in the same way.
 #
 # It loads the host module into the kernel that runs: use a machine that you
 # can throw away, with no virtax on it, such as a CI runner. It needs x86-64,
@@ -37,8 +38,10 @@ module=$(find "$CARGO_TARGET_DIR/release/build" -path '*/out/module/virtax_host.
 [ -n "$module" ] || stops "the module was not built"
 
 tap=vtry0
+other=vtry1
 ends() {
     sudo ip link del "$tap" 2>/dev/null || true
+    sudo ip link del "$other" 2>/dev/null || true
     sudo rmmod virtax_host || true
 }
 trap ends EXIT
@@ -46,6 +49,8 @@ sudo insmod "$module"
 sudo ip tuntap add "$tap" mode tap multi_queue vnet_hdr
 sudo ip addr add 10.99.0.1/24 dev "$tap"
 sudo ip link set "$tap" up
+sudo ip tuntap add "$other" mode tap multi_queue vnet_hdr
+sudo ip link set "$other" up
 
 echo "rewind: $(uname -r), $(sed -n 's/^model name\t*: //p' /proc/cpuinfo | head -1)"
 tries() {
@@ -63,3 +68,4 @@ tries what_a_rewind_leaves_undone_is_always_found VIRTAX_TRY_ROUNDS=10
 for cpus in 1 2 4; do
     tries no_processor_reads_through_page_tables_of_the_time_given_up VIRTAX_TRY_ROUNDS=1000 VIRTAX_TRY_CPUS=$cpus
 done
+tries two_machines_go_to_any_point_of_their_tree VIRTAX_TRY_ROUNDS="$rounds" VIRTAX_TRY_TAP_OTHER="$other"

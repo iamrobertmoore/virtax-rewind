@@ -469,6 +469,25 @@ async fn a_machine_told_of_an_earlier_point_is_put_on_its_layers() {
     assert!(bed.runs());
 }
 
+/// One that goes from point to point keeps count over all of them, and gives
+/// up the pages it keeps as often as one that stays with its point.
+#[tokio::test]
+async fn a_machine_going_between_points_gives_up_its_pages_now_and_then() {
+    let bed = Bed::running().await;
+    bed.capture("p").await;
+    bed.capture("q").await;
+    for at in 0..256 {
+        let to = ["p", "q"][at % 2];
+        assert_eq!(bed.rewind(Some(to)).await.unwrap().point, to.into());
+    }
+    let rewinds = bed.vmm(|held| std::mem::take(&mut held.rewinds));
+    assert_eq!(rewinds.len(), 256);
+    let drops: Vec<usize> = (0..rewinds.len())
+        .filter(|at| rewinds[*at].1 == i32::from(vmm::rewind_request::Undo::Drop))
+        .collect();
+    assert_eq!(drops, [255]);
+}
+
 /// A storage server of a build before does as if it were asked of the last
 /// freeze: the machine is not put where its disk would not follow.
 #[tokio::test]

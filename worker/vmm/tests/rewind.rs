@@ -1104,9 +1104,9 @@ async fn no_processor_reads_through_page_tables_of_the_time_given_up() {
     assert_eq!(stale["Nothing"], 0);
     // Machines of 2 and 4 processors had none left to see either way, on hosts
     // that are virtual machines themselves: theirs are said, not demanded.
-    // Of two AMD processors tried, one reads as many as an Intel one with its
-    // translations left, and an EPYC 9V74 read none: so on AMD they are said,
-    // and only on Intel must there be some.
+    // AMD processors read as many as Intel ones with their translations left,
+    // but for one early run on an EPYC 9V74 that read none: so on AMD they are
+    // said, and only on Intel must there be some.
     let intel = std::fs::read_to_string("/proc/cpuinfo")
         .expect("the processors are told")
         .contains("GenuineIntel");

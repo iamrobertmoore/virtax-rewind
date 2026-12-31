@@ -2,6 +2,12 @@
 
 What is changed here against virtax v0.1.25. virtax's own changes are in its releases.
 
+## Unreleased
+
+- A machine that goes from point to point with `--to` gives up the pages it keeps every 256th rewind, as one that goes back to one point does. It used to begin counting again at each switch, and kept them.
+- `rewind/try-module` runs the tests of `rebase` too, and `rewind/try-state` sends two machines through a tree of points, so both are tried on every push to `main`.
+- The README says more closely what was measured, and that a restarted storage server forgets what it undid.
+
 ## v0.1.0
 
 - `vx machine rewind`, and `rewind` in the Rust, TypeScript and Python SDKs and the API: a running machine goes back to its latest point in place.

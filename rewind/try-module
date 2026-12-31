@@ -2,10 +2,11 @@
 # Tries the kernel part of the rewind in a virtual machine, so that the
 # module is never loaded into the kernel of the host: Ubuntu's kernel 7.0 is
 # fetched, the module is built for it, and the tests of the module that undo
-# a layer run under it. It needs x86-64, KVM and QEMU, and what ./setup
-# --release installs. Any test of the module by a part of its name:
+# a layer or put a region on other layers run under it. It needs x86-64, KVM
+# and QEMU, and what ./setup --release installs. Any test of the module by a
+# part of its name:
 #
-#   rewind/try-module           the tests of the revert
+#   rewind/try-module           the tests of the revert and of the rebase
 #   rewind/try-module freeze    others
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -41,4 +42,4 @@ if [ ! -e "$tree/vmlinuz" ]; then
     ln -sfn "root/boot/vmlinuz-$release-generic" "$tree/vmlinuz"
 fi
 
-VIRTAX_TRY_FILTER=${1:-revert} worker/kernel/try/in-vm "$tree"
+VIRTAX_TRY_FILTER=${*:-revert rebase} worker/kernel/try/in-vm "$tree"

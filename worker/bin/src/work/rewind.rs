@@ -521,6 +521,14 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
             let theirs = taken.disks.iter().find(|then| then.name == disk.name)?;
             Some((disk.volume.0.clone(), theirs.volume.0.clone()))
         };
+        let before = self
+            .running
+            .as_mut()
+            .and_then(|running| running.latest.as_mut());
+        let (storage, rewinds) = match before {
+            Some(latest) => (latest.storage.take(), latest.rewinds),
+            None => (None, 0),
+        };
         Ok(Other {
             latest: Latest {
                 point: point.clone(),
@@ -535,11 +543,9 @@ impl<C: Cluster, P: Processes> Hand<C, P> {
                 tops: BTreeMap::new(),
                 lives: BTreeMap::new(),
                 onto: found.disks.iter().filter_map(volume).collect(),
-                storage: self
-                    .running
-                    .as_mut()
-                    .and_then(|running| running.latest.as_mut()?.storage.take()),
-                rewinds: 0,
+                storage,
+                // The pages it keeps go with it to the other layers.
+                rewinds,
             },
             regions: goes,
             former: match to.of == *id {

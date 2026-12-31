@@ -86,7 +86,7 @@ pub fn parts(results: &Path) -> Result<Vec<(&'static str, String)>> {
     let metal = &results.join("bare-metal");
     let (results, metal) = (Results(results), Results(metal));
     Ok(vec![
-        ("headline", headline(&results)?),
+        ("headline", headline(&results, &metal)?),
         ("rates", rates(&results)?),
         ("by-pages", by_pages(&results)?),
         ("by-size", by_size(&results)?),
@@ -101,16 +101,26 @@ pub fn parts(results: &Path) -> Result<Vec<(&'static str, String)>> {
     ])
 }
 
-fn headline(results: &Results) -> Result<String> {
+fn headline(results: &Results, metal: &Results) -> Result<String> {
     let one = results.read("rates-1-at-once")?;
     let stock = results.read("rates-stock")?;
+    let (metal_one, metal_stock) = (metal.read("rates-1-at-once")?, metal.read("rates-stock")?);
+    let rewind = |rates: &serde_json::Value| number(rates, "/rewind/reset_ms/median");
+    let start = |rates: &serde_json::Value| number(rates, "/start_from_a_point/reset_ms/median");
     Ok(format!(
         "**{} ms** to put a running machine back. virtax as released takes {} ms to make a new one from the same point. \
-         With a command run after each reset, that is **{} resets a second** against {}.\n",
-        short(number(&one, "/rewind/reset_ms/median")?),
-        short(number(&stock, "/start_from_a_point/reset_ms/median")?),
+         On bare metal it's {} ms against {}. With a command run after each reset, that is **{} resets a second** \
+         against {}, or {} if removing the used machine isn't counted.\n",
+        short(rewind(&one)?),
+        short(start(&stock)?),
+        short(rewind(&metal_one)?),
+        short(start(&metal_stock)?),
         short(number(&one, "/rewind/per_second")?),
         short(number(&stock, "/start_from_a_point/per_second")?),
+        short(number(
+            &stock,
+            "/start_from_a_point/per_second_were_removal_free"
+        )?),
     ))
 }
 
@@ -516,15 +526,17 @@ fn metal_rest(results: &Results) -> Result<String> {
     let branches = results.read("branches")?;
     for branch in rows(&branches, "/by_what_each_branch_wrote")? {
         let mib = number(branch, "/disk_mib_each")?;
-        if mib < 64.0 && (mib > 0.0 || number(branch, "/pages_each")? > 0.0) {
+        let pages = number(branch, "/pages_each")?;
+        if mib < 64.0 && (mib > 0.0 || (pages > 0.0 && pages < 50_000.0)) {
             continue;
         }
         writeln!(
             said,
             "| A switch between branches that each wrote {} | {} ms, median / slowest; held still for {} ms at most; with a first command {} ms at the median, and a new machine with one {} ms |",
-            match mib > 0.0 {
-                true => format!("{mib} MiB of disk"),
-                false => "next to nothing".into(),
+            match (mib > 0.0, pages > 0.0) {
+                (true, _) => format!("{mib} MiB of disk"),
+                (false, true) => "50,000 pages of memory".into(),
+                (false, false) => "next to nothing".into(),
             },
             median_and_slowest(branch, "/call_ms")?,
             short(number(branch, "/held_still_ms/most")?),
