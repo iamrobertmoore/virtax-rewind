@@ -321,15 +321,21 @@ impl Disk {
             left: all,
         };
         let left = || self.since.lock().unwrap_or_else(PoisonError::into_inner);
+        // What a layer gives up is in that layer: one put on top since has
+        // nothing to give up, and what was written would stay under it.
+        let only = chain.live.as_ref().map(|live| &live.name);
         if alike(&chain.frozen, &onto) {
             if all > 0 {
                 if Instant::now() >= until {
                     return Ok(nothing);
                 }
-                self.append(&[Write::Below {
-                    sector: 0,
-                    sectors: self.size() / SECTOR,
-                }])?;
+                self.append_to(
+                    only,
+                    &[Write::Below {
+                        sector: 0,
+                        sectors: self.size() / SECTOR,
+                    }],
+                )?;
             }
             *left() = None;
             return Ok(Undone {
@@ -355,7 +361,7 @@ impl Disk {
         });
         let writes: Vec<_> = writes.collect();
         if !writes.is_empty() {
-            self.append(&writes)?;
+            self.append_to(only, &writes)?;
             if let Some(left) = &mut *left() {
                 for (from, to) in &below.0 {
                     left.runs.remove(*from, to - from);
@@ -466,11 +472,16 @@ impl Engine {
         let layers = &self.shared.layers_root;
         let root = layers.parent().unwrap_or(layers);
         let mark = root.join(MARK);
-        if !mark.try_exists()? {
-            File::create(&mark)?.sync_all()?;
-            File::open(root)?.sync_all()?;
+        if mark.try_exists()? {
+            return Ok(());
         }
-        Ok(())
+        let made = File::create(&mark).and_then(|file| file.sync_all());
+        let made = made.and_then(|()| File::open(root)?.sync_all());
+        if made.is_err() {
+            // Not there, so that the next one makes it again, and safe.
+            let _ = std::fs::remove_file(&mark);
+        }
+        made
     }
 
     /// The layers `disk` is to be undone to: those of `volume`, a frozen

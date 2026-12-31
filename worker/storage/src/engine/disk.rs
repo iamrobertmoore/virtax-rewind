@@ -349,13 +349,26 @@ impl Disk {
     /// taken over and is held until its machine runs here) the write waits,
     /// saying so every few seconds; it fails only once the layer is given up
     /// here, or once the session the write was asked in has ended.
-    pub(super) fn append(&self, writes: &[Write<'_>]) -> Result<(), DiskError> {
+    fn append(&self, writes: &[Write<'_>]) -> Result<(), DiskError> {
+        self.append_to(None, writes)
+    }
+
+    /// As [`Disk::append`]; with `only`, to that live layer and to none that a
+    /// freeze puts on top of it while this waits.
+    pub(super) fn append_to(
+        &self,
+        only: Option<&LayerName>,
+        writes: &[Write<'_>],
+    ) -> Result<(), DiskError> {
         let mut waiting: Option<(Instant, Instant)> = None;
         loop {
             let chain = self.chain();
             let Some(live) = &chain.live else {
                 return Err(DiskError::ReadOnly(self.volume.clone()));
             };
+            if only.is_some_and(|only| *only != live.name) {
+                return Err(DiskError::GivenUp(self.volume.clone()));
+            }
             match live.append(writes) {
                 Ok(()) => {
                     writes.iter().for_each(|write| self.keep_since(*write));

@@ -2170,6 +2170,63 @@ fn what_an_undo_gave_up_stays_given_up_on_every_worker() {
     now.check(&other.warm(&VolumeName::from("copy")).expect("warm"));
 }
 
+/// A volume undone and left alone, all of whose log is dead then: opened again
+/// here or on another worker, idle for a while and moved on, it goes on from
+/// where its log was, so that what is written next is there after a restart.
+#[test]
+fn what_is_written_after_an_undo_and_an_idle_move_is_kept() {
+    for (idles_on, writes_on) in [(0, 0), (0, 1), (1, 1), (1, 2)] {
+        let place = Place::small();
+        let size = 32 * MIB;
+        let (v, live) = (VolumeName::from("v"), LayerName::from("v-1"));
+        place
+            .record
+            .put("v", size, &[], Some("v-0"), Some("worker-0"));
+        let mut now = Model::new(size);
+        {
+            let engine = place.worker("worker-0");
+            let disk = engine.warm(&v).expect("warm");
+            scribble(&mut now, &disk, 5, 60);
+            engine.freeze(&v, live.clone()).expect("freeze");
+            settle(&engine);
+            let soon = Instant::now() + Duration::from_secs(30);
+            let mut gone = Model::new(size);
+            gone.bytes.clone_from(&now.bytes);
+            scribble(&mut gone, &disk, 6, 90);
+            engine.undo(&v, &live, None, soon).expect("undo");
+            settle(&engine);
+            let _ = engine.stop();
+        }
+        for (cycle, on) in [idles_on, idles_on, writes_on, writes_on, writes_on + 1]
+            .into_iter()
+            .enumerate()
+        {
+            let node = format!("worker-{on}");
+            place
+                .record
+                .put("v", size, &["v-0"], Some("v-1"), Some(&node));
+            let engine = place.worker(&node);
+            let disk = engine.warm(&v).expect("warm");
+            now.check(&disk);
+            if cycle >= 2 {
+                now.write(&disk, MIB * cycle as u64, &pattern(cycle as u64, 8192));
+                disk.flush().expect("a flush");
+            }
+            // Idle, so that a checkpoint is taken and all that is dead goes.
+            settle(&engine);
+            thread::sleep(Duration::from_millis(300));
+            settle(&engine);
+            let _ = engine.stop();
+        }
+        let node = format!("worker-{}", writes_on + 1);
+        place
+            .record
+            .put("v", size, &["v-0"], Some("v-1"), Some(&node));
+        let engine = place.worker(&node);
+        now.check(&engine.warm(&v).expect("warm"));
+    }
+}
+
 /// A volume made to read as any of a tree of frozen ones, its own points and
 /// another volume's, at random, written in between, frozen into new ones, and
 /// its storage server started again now and then: it always reads as the one

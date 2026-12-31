@@ -471,7 +471,7 @@ impl Layer {
                     data_sectors += sectors;
                     entries.push(Some((sectors, u32_at(&block, entry + 16))));
                 }
-                2 => entries.push(None),
+                2 | 3 => entries.push(None),
                 other => {
                     return Ok(Err(NoBatch::NotADescriptor(format!(
                         "an entry of unknown kind {other}"

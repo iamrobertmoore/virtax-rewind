@@ -4479,6 +4479,9 @@ fn clean_segment(
 /// should that write be torn, the newest is read back. A segment the
 /// pool still holds for the layer is offered again after a restart though
 /// its local file is gone: the tell that gave it back may not have arrived.
+/// The last segment the pool has a batch in stays, dead or not: a worker that
+/// opens the layer from the pool writes on after the last one it finds, and
+/// begins the log anew where there is none, before the checkpoint it has.
 fn give_back(shared: &Arc<Shared>, layer: &Arc<Layer>) {
     if shared
         .give_back_held
@@ -4486,6 +4489,7 @@ fn give_back(shared: &Arc<Shared>, layer: &Arc<Layer>) {
     {
         return;
     }
+    let (pushed, _) = layer.pushed_and_end();
     let candidates: Vec<u32> = {
         let held = layer.checkpoints();
         let Some(newest) = held.refs.iter().flatten().max_by_key(|refs| refs.at) else {
@@ -4504,9 +4508,15 @@ fn give_back(shared: &Arc<Shared>, layer: &Arc<Layer>) {
             .keys()
             .copied()
             .collect();
+        let last = (0..layer.store.ordinal(pushed) + 1).rev().find(|ordinal| {
+            u64::from(*ordinal) * shared.segment + BLOCK_U64 < pushed
+                && !given_back.contains(ordinal)
+                && layer.store.place(*ordinal).is_some()
+        });
         (0..before)
             .filter(|ordinal| {
-                !given_back.contains(ordinal)
+                Some(*ordinal) != last
+                    && !given_back.contains(ordinal)
                     && !live.contains(ordinal)
                     && !newest.ordinals.contains(ordinal)
                     && (layer.store.has_ordinal(*ordinal).unwrap_or(true)
