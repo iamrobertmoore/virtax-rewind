@@ -796,11 +796,17 @@ impl crate::storage_server::Storage for Blocks {
                         live: since.live.into(),
                         top: since.top.map(String::from).unwrap_or_default(),
                         bytes: since.bytes,
+                        copies: Some(since.copies),
                     })
                 })
                 .collect::<Result<Vec<_>, EngineError>>()?;
-            if written.iter().map(|volume| volume.bytes).sum::<u64>() <= most {
-                for volume in written.iter().filter(|volume| volume.bytes > 0) {
+            if written
+                .iter()
+                .filter_map(|volume| volume.copies)
+                .sum::<u64>()
+                <= most
+            {
+                for volume in written.iter().filter(|volume| volume.copies > Some(0)) {
                     let onto = onto(&volume.volume);
                     engine.read_below(&volume.volume.clone().into(), onto.as_ref(), until)?;
                 }

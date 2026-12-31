@@ -15,7 +15,7 @@ const MARK: &str = "/run/of-a-refusal";
 const CASES: [Case; 8] = [
     Case::NoPoint,
     Case::APointBegunElsewhere,
-    Case::TooMuchWritten,
+    Case::TooMuchToCopy,
     Case::ADiskSince,
     Case::ANetSince,
     Case::ProcessorsSince,
@@ -30,7 +30,7 @@ pub async fn refusals() -> Result<serde_json::Value> {
     let size = Size::new(2, Bytes::gib(1)).most(most);
     for case in CASES {
         let root = match case {
-            Case::TooMuchWritten => Root::OnDisk,
+            Case::TooMuchToCopy => Root::OnDisk,
             _ => Root::asked()?,
         };
         let up = "until [ -s /run/count ]; do sleep 0.01; done";
@@ -49,7 +49,7 @@ pub async fn refusals() -> Result<serde_json::Value> {
 enum Case {
     NoPoint,
     APointBegunElsewhere,
-    TooMuchWritten,
+    TooMuchToCopy,
     ADiskSince,
     ANetSince,
     ProcessorsSince,
@@ -79,10 +79,17 @@ impl Case {
                 to = Some(theirs);
                 "their memory did not begin as the same"
             }
-            Self::TooMuchWritten => {
+            Self::TooMuchToCopy => {
+                // Its latest point takes no copy, whatever was written since.
+                let first = point().await?;
+                points.push(first.clone());
+                crate::disk::over_a_gib(&machine).await?;
+                machine.rewind().await.context("to its latest point")?;
+                until(&machine, "! ls /root/large-* 2>/dev/null").await?;
+                crate::disk::over_a_gib(&machine).await?;
                 points.push(point().await?);
-                crate::disk::too_much(&machine).await?;
-                "to its disks since"
+                to = Some(first);
+                "would have to be copied"
             }
             Self::ADiskSince => {
                 points.push(point().await?);

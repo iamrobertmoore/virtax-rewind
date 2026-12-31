@@ -180,6 +180,81 @@ fn a_live_layer_is_carried_on_with_what_the_pool_has_after_a_power_loss() {
     let _ = engine.stop();
 }
 
+/// A volume written and undone by turns when the power goes, some of it in
+/// the pool and some not: it comes back as it was after one of those steps,
+/// whole, and no earlier than what the pool had; never with some of what an
+/// undo gave up.
+#[test]
+fn a_volume_undone_before_a_power_loss_comes_back_as_it_was_at_one_moment() {
+    let size = 4 * MIB;
+    let (v, live) = (VolumeName::from("v"), LayerName::from("v-1"));
+    let mut lost_steps = 0;
+    for seed in 0..12u64 {
+        let place = Place::small();
+        let root = watched(&place, "worker-0");
+        place
+            .record
+            .put("v", size, &[], Some("v-0"), Some("worker-0"));
+        let power = Powered::new(place.base());
+        let engine = place.worker_on("worker-0", Arc::clone(&power) as Arc<dyn PoolIo>);
+        let disk = engine.warm(&v).expect("warm");
+        let mut then = Model::new(size);
+        then.write(&disk, 0, &pattern(seed + 1, (3 * MIB) as usize));
+        engine.freeze(&v, live.clone()).expect("freeze");
+        place
+            .record
+            .put("v", size, &["v-0"], Some("v-1"), Some("worker-0"));
+        settle(&engine);
+        let mut now = Model::new(size);
+        now.bytes.clone_from(&then.bytes);
+        let mut states = vec![now.bytes.clone()];
+        let mut state = seed + 77;
+        let mut safe = 0;
+        for step in 0..40u64 {
+            state = next(state);
+            if step % 10 == 9 {
+                let soon = Instant::now() + Duration::from_secs(30);
+                engine.undo(&v, &live, None, soon).expect("undo");
+                now.bytes.clone_from(&then.bytes);
+            } else {
+                // Each in a batch of its own: all of it is kept, or none.
+                let len = 4096 * ((state >> 40) % 16 + 1);
+                let at = (state >> 9) % ((size - len) / 512) * 512;
+                now.write(&disk, at, &pattern(state, len as usize));
+            }
+            states.push(now.bytes.clone());
+            // After an undo, before one, and in the middle.
+            if step == 10 + 2 * seed {
+                disk.flush().expect("a flush");
+                settle(&engine);
+                safe = states.len() - 1;
+                place.set_broken(seed % 2 == 0);
+            }
+        }
+        drop(disk);
+        power_lost(&root, engine, &power);
+        place.set_broken(false);
+        let engine = place.worker("worker-0");
+        let disk = engine.warm(&v).expect("warm");
+        let mut read = vec![0; size as usize];
+        disk.read(0, &mut read).expect("a read");
+        let at = states.iter().rposition(|state| *state == read);
+        let at = at.unwrap_or_else(|| panic!("seed {seed}: it is as it never was"));
+        assert!(
+            at >= safe,
+            "seed {seed}: back at step {at}, {safe} was safe"
+        );
+        lost_steps += states.len() - 1 - at;
+        // It is undone after as ever.
+        let soon = Instant::now() + Duration::from_secs(30);
+        engine.undo(&v, &live, None, soon).expect("undo");
+        then.check(&disk);
+        drop(disk);
+        let _ = engine.stop();
+    }
+    assert!(lost_steps > 0, "no power loss took anything");
+}
+
 /// Claim 2, for a layer frozen and not yet told whole when the power went:
 /// told whole after, it has every write the pool had, on every worker.
 #[test]

@@ -6,6 +6,10 @@
 #   rewind/install          builds, keeps the released files, installs
 #   rewind/install --undo   puts the released files back
 #
+# Once a machine here was rewound, --undo stops and says so: the released
+# storage server can't read the disks of such machines, or of points taken
+# after. Remove those, then run it with --undo --anyway.
+#
 # It stops every machine that runs there. It needs x86-64, sudo without a
 # password, the headers of the running kernel, and docker or podman for the
 # guest's init. The first build takes about half an hour on 8 processors.
@@ -15,6 +19,7 @@ cd "$(dirname "$0")/.."
 version=0.1.25
 kept=/var/lib/virtax-before-rewind
 guest=/usr/share/virtax/guest
+mark=/var/lib/virtax/storage/undone-in-place
 programs=(virtax-worker virtax-vmm virtax-control)
 services=(virtax-control virtax-storage virtax-worker)
 
@@ -51,6 +56,9 @@ done
 
 if [ "${1:-}" = --undo ]; then
     [ -d "$kept" ] || stops "nothing was installed over here"
+    if sudo test -e "$mark" && [ "${2:-}" != --anyway ]; then
+        stops "machines were rewound here. virtax v$version as released can't read their disks, nor those of points taken after a rewind: what was written after it would be lost. Remove those machines and points, then run rewind/install --undo --anyway"
+    fi
     puts "$kept" "$kept/virtax_host.ko" "$(cat "$kept/library")"
     echo "rewind: virtax v$version as released runs again"
     exit

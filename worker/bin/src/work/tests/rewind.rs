@@ -62,6 +62,11 @@ impl virtax_storage::storage_server::Storage for Disks {
                         false => "top".into(),
                     },
                     bytes: self.written.load(Ordering::SeqCst),
+                    copies: match self.before.load(Ordering::SeqCst) {
+                        true => None,
+                        false if onto.is_empty() => Some(0),
+                        false => Some(self.written.load(Ordering::SeqCst)),
+                    },
                     onto: onto.clone(),
                 })
                 .collect(),
@@ -542,18 +547,27 @@ async fn a_machine_s_disk_goes_back_with_it() {
     assert_eq!(bed.vmm(|held| held.rewinds.len()), 3);
 }
 
-/// A machine that wrote too much is refused before its memory is touched.
+/// A machine with too much to copy is refused before its memory is touched.
+/// None is copied for its latest point, whatever it wrote, but by a storage
+/// server of a build before, which does not say.
 #[tokio::test]
-async fn a_machine_that_wrote_too_much_to_its_disk_runs_on_as_it_was() {
+async fn a_machine_with_too_much_to_copy_to_its_disk_runs_on_as_it_was() {
     let bed = Bed::running().await;
     bed.capture("p").await;
-    bed.rewind(None).await.unwrap();
+    bed.capture("q").await;
     bed.disks.written.store((1 << 30) + 512, Ordering::SeqCst);
-    let refused = why(bed.rewind(None).await);
-    assert!(refused.contains("at most 1024 are undone"), "{refused}");
+    let refused = why(bed.rewind(Some("p")).await);
+    assert!(refused.contains("at most 1024 are"), "{refused}");
     assert!(bed.runs());
-    assert_eq!(bed.vmm(|held| held.rewinds.len()), 1);
+    bed.disks.before.store(true, Ordering::SeqCst);
+    let refused = why(bed.rewind(None).await);
+    assert!(refused.contains("at most 1024 are"), "{refused}");
+    assert!(bed.runs());
+    assert_eq!(bed.vmm(|held| held.rewinds.len()), 0);
     assert_eq!(bed.disks.undone.load(Ordering::SeqCst), 0);
+    bed.disks.before.store(false, Ordering::SeqCst);
+    assert_eq!(bed.rewind(None).await.unwrap().point, "q".into());
+    assert_eq!(bed.disks.undone.load(Ordering::SeqCst), 1);
 }
 
 /// A large undo is asked for again for as long as some of it is left.

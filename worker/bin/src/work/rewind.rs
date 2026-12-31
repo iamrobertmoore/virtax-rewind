@@ -58,8 +58,9 @@ const DISKS_UNDONE: Duration = Duration::from_secs(60);
 /// machine runs: its state, which this worker mostly has.
 const POINT_COMES: Duration = Duration::from_secs(8);
 
-/// A machine that wrote more than this to its disks since the point is
-/// refused: it is held still while they are undone.
+/// A machine is refused a point when more than this has to be copied for its
+/// disks to be as they were there: it is held still meanwhile. None is for the
+/// latest point of its own.
 const DISKS_MOST: u64 = 1 << 30;
 
 /// The point a machine's memory stands on: the one taken of it last, or the
@@ -190,7 +191,10 @@ impl Latest {
         disks: &[Disk],
         said: Vec<virtax_storage::written_answer::Volume>,
     ) -> Result<Vec<vmm::OwedDisk>, String> {
-        let bytes: u64 = said.iter().map(|said| said.bytes).sum();
+        let copies: u64 = said
+            .iter()
+            .map(|said| said.copies.unwrap_or(said.bytes))
+            .sum();
         let mut undo = Vec::new();
         for disk in disks {
             let volume = disk.volume.0.as_str();
@@ -218,10 +222,10 @@ impl Latest {
                 });
             }
         }
-        if bytes > DISKS_MOST {
+        if copies > DISKS_MOST {
             return Err(format!(
-                "it wrote {} MiB to its disks since, and at most {} are undone",
-                bytes >> 20,
+                "{} MiB of its disks would have to be copied, and at most {} are",
+                copies >> 20,
                 DISKS_MOST >> 20
             ));
         }

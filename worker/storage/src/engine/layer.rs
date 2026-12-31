@@ -302,6 +302,7 @@ impl Drop for Drained {
 enum Owned {
     Data { sector: u64, data: Vec<u8> },
     Zero { sector: u64, sectors: u64 },
+    Below { sector: u64, sectors: u64 },
 }
 
 impl Owned {
@@ -312,6 +313,7 @@ impl Owned {
                 data: data.to_vec(),
             },
             Write::Zero { sector, sectors } => Self::Zero { sector, sectors },
+            Write::Below { sector, sectors } => Self::Below { sector, sectors },
         }
     }
 
@@ -322,6 +324,10 @@ impl Owned {
                 data,
             },
             Self::Zero { sector, sectors } => Write::Zero {
+                sector: *sector,
+                sectors: *sectors,
+            },
+            Self::Below { sector, sectors } => Write::Below {
                 sector: *sector,
                 sectors: *sectors,
             },
@@ -693,8 +699,19 @@ pub struct Moving {
 
 #[derive(Clone, Copy)]
 pub enum Write<'a> {
-    Data { sector: u64, data: &'a [u8] },
-    Zero { sector: u64, sectors: u64 },
+    Data {
+        sector: u64,
+        data: &'a [u8],
+    },
+    Zero {
+        sector: u64,
+        sectors: u64,
+    },
+    /// What the layer holds there is given up: it reads as the ones below.
+    Below {
+        sector: u64,
+        sectors: u64,
+    },
 }
 
 struct Batcher<'a> {
@@ -1226,7 +1243,7 @@ impl Layer {
             .iter()
             .map(|write| match write {
                 Write::Data { data, .. } => data.len() as u64,
-                Write::Zero { .. } => 0,
+                Write::Zero { .. } | Write::Below { .. } => 0,
             })
             .sum();
         data + self.batches(writes).len() as u64 * 2 * BLOCK_U64
@@ -1767,7 +1784,7 @@ impl Layer {
             .iter()
             .map(|write| match write {
                 Write::Data { data, .. } => data.len(),
-                Write::Zero { .. } => 0,
+                Write::Zero { .. } | Write::Below { .. } => 0,
             })
             .sum();
         if bytes > QUEUED_MOST {
@@ -1983,16 +2000,17 @@ impl Layer {
                         batcher.push(Write::Data { sector, data: part }, part.len() as u64);
                     }
                 }
-                Write::Zero { sector, sectors } => {
+                Write::Zero { sector, sectors } | Write::Below { sector, sectors } => {
                     let mut done = 0;
                     while done < sectors {
-                        let step = (sectors - done).min(u64::from(u32::MAX) / 8 * 8);
-                        let zero = Write::Zero {
-                            sector: sector + done,
-                            sectors: step,
+                        let sectors = (sectors - done).min(u64::from(u32::MAX) / 8 * 8);
+                        let sector = sector + done;
+                        let part = match write {
+                            Write::Below { .. } => Write::Below { sector, sectors },
+                            _ => Write::Zero { sector, sectors },
                         };
-                        batcher.push(zero, 0);
-                        done += step;
+                        batcher.push(part, 0);
+                        done += sectors;
                     }
                 }
             }
@@ -2145,7 +2163,7 @@ impl Layer {
                 .iter()
                 .map(|write| match write {
                     Write::Data { data, .. } => data.len(),
-                    Write::Zero { .. } => 0,
+                    Write::Zero { .. } | Write::Below { .. } => 0,
                 })
                 .sum();
             let bytes = BLOCK_U64 * (1 + data.div_ceil(BLOCK) as u64);
@@ -2346,6 +2364,11 @@ impl Layer {
                     sectors: sectors as u32,
                     kind: EntryKind::Zero,
                 }),
+                Write::Below { sector, sectors } => entries.push(Entry {
+                    sector,
+                    sectors: sectors as u32,
+                    kind: EntryKind::Below,
+                }),
             }
         }
         let payload_blocks = data_len.div_ceil(BLOCK);
@@ -2392,6 +2415,7 @@ impl Layer {
                         offset += data.len() as u64;
                     }
                     Write::Zero { sector, sectors } => map.set(sector, sectors, Place::Zero),
+                    Write::Below { sector, sectors } => map.clear(sector, sectors),
                 }
             }
         }
@@ -3035,7 +3059,7 @@ impl Replay {
                 offset += len;
                 good
             }
-            EntryKind::Zero => true,
+            EntryKind::Zero | EntryKind::Below => true,
         });
         Ok(match sound {
             true => Batch::Whole(descriptor),
@@ -3053,6 +3077,7 @@ impl Replay {
                     offset += sectors * 512;
                 }
                 EntryKind::Zero => self.map.set(entry.sector, sectors, Place::Zero),
+                EntryKind::Below => self.map.clear(entry.sector, sectors),
             }
         }
         self.at += descriptor.bytes();

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use anyhow::{Context as _, Result, ensure};
-use virtax::{Block, Conflict, Error, MachineHandle, PointId};
+use virtax::{Block, MachineHandle, PointId};
 
 use crate::bed::{self, Bed, ran};
 use crate::count::Times;
@@ -165,7 +165,7 @@ async fn forked(bed: &Bed, point: &PointId, then: &str) -> Result<()> {
 /// How long a rewind takes by what was written to the disk.
 async fn by_size(bed: &Bed, machine: &MachineHandle) -> Result<Vec<serde_json::Value>> {
     let mut said = Vec::new();
-    for mib in [0, 1, 16, 32, 64, 256, 512, 1000] {
+    for mib in [0, 1, 16, 64, 256, 1000, 2000] {
         // Past the guest's cache, so that its memory has little to undo.
         let line = format!(
             "dd if=/dev/urandom of=/data/of-a-size bs=1M count={mib} oflag=direct 2>/dev/null; sync"
@@ -177,6 +177,7 @@ async fn by_size(bed: &Bed, machine: &MachineHandle) -> Result<Vec<serde_json::V
             let begun = Instant::now();
             machine.rewind().await?;
             calls.took(begun.elapsed());
+            ran(machine, "! test -e /data/of-a-size").await?;
         }
         bed.client.point(&point).remove().await?;
         said.push(serde_json::json!({ "mib": mib, "call_ms": calls.said() }));
@@ -184,17 +185,14 @@ async fn by_size(bed: &Bed, machine: &MachineHandle) -> Result<Vec<serde_json::V
     Ok(said)
 }
 
-/// Writes more to the disk than is undone, and answers what is said to that.
-pub async fn too_much(machine: &MachineHandle) -> Result<()> {
+/// Writes 1,100 MiB to the machine's root disk.
+pub async fn over_a_gib(machine: &MachineHandle) -> Result<()> {
     for part in 0..5 {
         ran(
             machine,
-            &format!("dd if=/dev/zero of=/root/large-{part} bs=1M count=220 oflag=direct 2>/dev/null; sync"),
+            &format!("dd if=/dev/urandom of=/root/large-{part} bs=1M count=220 oflag=direct 2>/dev/null; sync"),
         )
         .await?;
     }
-    match machine.rewind().await {
-        Err(Error::Conflict(Conflict::CannotRewind { .. })) => Ok(()),
-        other => anyhow::bail!("it is not refused: {other:?}"),
-    }
+    Ok(())
 }

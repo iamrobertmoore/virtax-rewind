@@ -256,11 +256,20 @@ impl ExtentMap {
         self.runs.len()
     }
 
-    pub fn set(&mut self, sector: u64, sectors: u64, place: Place) {
+    /// Takes a stretch out of the map: it holds nothing there, as if it was
+    /// never written.
+    pub fn clear(&mut self, sector: u64, sectors: u64) {
         if sectors == 0 {
             return;
         }
         let end = sector + sectors;
+        let last = self.runs.last_key_value();
+        if sector == 0 && last.is_none_or(|(start, run)| start + run.sectors <= end) {
+            self.runs.clear();
+            self.by_place.clear();
+            self.live.bytes.clear();
+            return;
+        }
         if let Some((&start, &run)) = self.runs.range(..sector).next_back()
             && start + run.sectors > sector
         {
@@ -305,6 +314,13 @@ impl ExtentMap {
                 );
             }
         }
+    }
+
+    pub fn set(&mut self, sector: u64, sectors: u64, place: Place) {
+        if sectors == 0 {
+            return;
+        }
+        self.clear(sector, sectors);
         self.live.add(place, sectors);
         if let Some((&before, run)) = self.runs.range_mut(..sector).next_back()
             && before + run.sectors == sector
@@ -412,9 +428,18 @@ mod tests {
             } else {
                 Place::Data(round << 20)
             };
-            map.set(sector, sectors, place);
+            // One in six is taken out again, and once in a while all of it.
+            let (sector, sectors, place) = match (round % 6, round % 500) {
+                (_, 499) => (0, 300, None),
+                (5, _) => (sector, sectors, None),
+                _ => (sector, sectors, Some(place)),
+            };
+            match place {
+                Some(place) => map.set(sector, sectors, place),
+                None => map.clear(sector, sectors),
+            }
             for i in 0..sectors {
-                expected[(sector + i) as usize] = Some(place.advanced(i));
+                expected[(sector + i) as usize] = place.map(|place| place.advanced(i));
             }
             assert_eq!(model(&map, 300), expected, "after round {round}");
         }
@@ -451,7 +476,11 @@ mod tests {
                 log += sectors * 512;
                 Place::Data(at)
             };
-            map.set(sector, sectors, place);
+            match round % 11 {
+                10 if round % 1100 == 1099 => map.clear(0, 1000),
+                10 => map.clear(sector, sectors),
+                _ => map.set(sector, sectors, place),
+            }
             assert_eq!(
                 map.live.bytes,
                 recounted(&map, segment),

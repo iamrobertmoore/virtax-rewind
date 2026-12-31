@@ -234,8 +234,12 @@ impl SegmentHeader {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {
-    Data { crc: u32 },
+    Data {
+        crc: u32,
+    },
     Zero,
+    /// The layer holds nothing there any more: it reads as the ones below.
+    Below,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,6 +284,7 @@ impl Descriptor {
                     put.u32(at + 16, crc);
                 }
                 EntryKind::Zero => put.bytes[at + 12] = 2,
+                EntryKind::Below => put.bytes[at + 12] = 3,
             }
         }
         sealed_block(&mut block);
@@ -301,6 +306,7 @@ impl Descriptor {
                     crc: get.u32(at + 16)?,
                 },
                 2 => EntryKind::Zero,
+                3 => EntryKind::Below,
                 _ => return Err(FormatError::Invalid("unknown kind of entry")),
             };
             entries.push(Entry {
@@ -1034,6 +1040,11 @@ mod tests {
                     sector: 100,
                     sectors: 1 << 20,
                     kind: EntryKind::Zero,
+                },
+                Entry {
+                    sector: 0,
+                    sectors: 1 << 21,
+                    kind: EntryKind::Below,
                 },
                 Entry {
                     sector: 30,

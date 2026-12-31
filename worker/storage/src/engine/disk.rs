@@ -344,21 +344,21 @@ impl Disk {
         Ok(())
     }
 
-    /// Appends `write` to the live layer. While the layer takes no write (a
+    /// Appends `writes` to the live layer. While the layer takes no write (a
     /// freeze puts a new one in place, it is let go for a switch, or it was
     /// taken over and is held until its machine runs here) the write waits,
     /// saying so every few seconds; it fails only once the layer is given up
     /// here, or once the session the write was asked in has ended.
-    fn append(&self, write: Write<'_>) -> Result<(), DiskError> {
+    pub(super) fn append(&self, writes: &[Write<'_>]) -> Result<(), DiskError> {
         let mut waiting: Option<(Instant, Instant)> = None;
         loop {
             let chain = self.chain();
             let Some(live) = &chain.live else {
                 return Err(DiskError::ReadOnly(self.volume.clone()));
             };
-            match live.append(&[write]) {
+            match live.append(writes) {
                 Ok(()) => {
-                    self.keep_since(write);
+                    writes.iter().for_each(|write| self.keep_since(*write));
                     if let Some((since, _)) = waiting
                         && !self.wait_told.swap(true, Ordering::AcqRel)
                     {
@@ -403,7 +403,9 @@ impl Disk {
         };
         match write {
             Write::Data { sector, data } => runs.add(sector, data.len() as u64 / SECTOR),
-            Write::Zero { sector, sectors } => runs.add(sector, sectors),
+            Write::Zero { sector, sectors } | Write::Below { sector, sectors } => {
+                runs.add(sector, sectors);
+            }
         }
     }
 
@@ -412,10 +414,10 @@ impl Disk {
         if data.is_empty() {
             return Ok(());
         }
-        self.append(Write::Data {
+        self.append(&[Write::Data {
             sector: at / SECTOR,
             data,
-        })
+        }])
     }
 
     pub fn write_zeroes(&self, at: u64, len: u64) -> Result<(), DiskError> {
@@ -423,10 +425,10 @@ impl Disk {
         if len == 0 {
             return Ok(());
         }
-        self.append(Write::Zero {
+        self.append(&[Write::Zero {
             sector: at / SECTOR,
             sectors: len / SECTOR,
-        })
+        }])
     }
 
     pub fn discard(&self, at: u64, len: u64) -> Result<(), DiskError> {

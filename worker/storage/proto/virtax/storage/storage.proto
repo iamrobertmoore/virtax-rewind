@@ -37,8 +37,8 @@ message ServingAnswer {
 
 message WrittenRequest {
   repeated string volumes = 1;
-  // Volumes that wrote more bytes than this in all are not undone: nothing
-  // below is read for them.
+  // Volumes of which more bytes than this in all have to be copied are not
+  // undone: nothing below is read for them.
   uint64 most = 2;
   // It fails when what lies below is not read after this long.
   uint64 within_ms = 3;
@@ -61,6 +61,10 @@ message WrittenAnswer {
     // The volume it is to read as, as asked; empty from a storage server of a
     // build before, which answers for its own frozen layers.
     string onto = 5;
+    // Of the bytes, those that have to be copied for that: none for its own
+    // frozen layers. Not said by a storage server of a build before, which
+    // copies them all.
+    optional uint64 copies = 6;
   }
   // One for each volume asked about, in the order asked.
   repeated Volume volumes = 1;

@@ -1,16 +1,18 @@
 //! What was written to a volume since its live layer was made, undone in the
 //! same layer. A machine that goes back to its latest point where it runs has
-//! disks whose live layers were empty at that point: each sector such a layer
-//! has gets what the frozen layers below hold there, appended to its log like
-//! any write of the guest. The layer keeps its name and its log, so nobody
-//! else is told; the cluster and the pool have a volume that was written.
+//! disks whose live layers were empty at that point: one record at the end of
+//! such a layer's log says that it holds nothing any more, however much it
+//! wrote, and it reads as the frozen layers below. The layer keeps its name and
+//! its log, so nobody else is told; the cluster and the pool have a volume that
+//! was written, and what it gave up is given back like any data written over.
 //!
 //! A machine may go to any other point too, whose disk is a frozen volume of
-//! its own, over other layers: the live layer then gets what those hold at
-//! every sector that a layer of only one of the two has. The volume keeps its
-//! own frozen layers under it, and reads as the other does.
+//! its own, over other layers. The volume keeps its own frozen layers under it,
+//! and reads as the other does: where the two read alike the live layer gives
+//! up what it holds, and gets what the other has at every sector else.
 
 use std::collections::BTreeMap;
+use std::fs::File;
 use std::sync::{Arc, PoisonError};
 use std::time::Instant;
 
@@ -19,11 +21,17 @@ use super::disk::{Chain, Disk};
 use super::engine::Engine;
 use super::engine::refuse_frozen_unplaced;
 use super::extents::{Piece, Place};
-use super::layer::Layer;
+use super::layer::{Layer, Write};
 use super::{DiskError, EngineError, SECTOR};
 
 /// How much is read and appended at a time.
 const STEP: u64 = 256 << 10;
+
+/// The file beside the layers that says one of them has, or had, a record that
+/// a layer holds nothing somewhere. Builds before this one take such a record
+/// for the end of the log, and lose what was written after it, so whoever puts
+/// one of them back looks for this file first.
+pub const MARK: &str = "undone-in-place";
 
 /// Runs of sectors, none touching another: where each starts and ends.
 #[derive(Default)]
@@ -186,6 +194,8 @@ pub struct Since {
     pub live: LayerName,
     pub top: Option<LayerName>,
     pub bytes: u64,
+    /// Of those, the bytes that have to be copied.
+    pub copies: u64,
 }
 
 /// What an undo came to: the bytes it undid, and those left for another.
@@ -195,38 +205,48 @@ pub struct Undone {
     pub left: u64,
 }
 
+/// Whether a disk over `frozen` reads as one of `onto` once its live layer
+/// holds nothing.
+fn alike(frozen: &[Arc<Layer>], onto: &[Arc<Layer>]) -> bool {
+    apart(frozen, onto).next().is_none()
+}
+
+/// All that `layers` hold anything of.
+fn held<'a>(layers: impl Iterator<Item = &'a Layer>, size: u64) -> Runs {
+    let (mut runs, mut pieces) = (Runs::default(), Vec::new());
+    for layer in layers {
+        pieces.clear();
+        layer.pieces(0, size / SECTOR, &mut pieces);
+        for piece in &pieces {
+            if let Piece::Found {
+                sector, sectors, ..
+            } = *piece
+            {
+                runs.add(sector, sectors);
+            }
+        }
+    }
+    runs
+}
+
 impl Disk {
-    /// What is to be written for the disk to read as `onto` does. It is of
-    /// all it wrote since it was undone last, and all that a layer of only one
-    /// of what it stands on and `onto` has: but for what is read from the same
-    /// layer in both, and what is zeros in both, as where a new file system is
-    /// still being zeroed. A disk never undone since its live layer was made
-    /// stands on its frozen layers, and has all it wrote in the live layer's
-    /// own map; so does one opened again, whatever it was undone to.
+    /// Where the disk does not read as `onto` does. That is in all it wrote
+    /// since it was undone last, and in all that a layer of only one of what
+    /// it stands on and `onto` has: but for what is read from the same layer
+    /// in both, and what is zeros in both, as where a new file system is still
+    /// being zeroed. One that is to read as its own frozen layers do differs
+    /// from them in its live layer alone, whatever it was undone to; and one
+    /// never undone to others since that layer was made, or opened again,
+    /// stands on its frozen layers and has all it wrote in the live one.
     fn since(&self, chain: &Chain, onto: &[Arc<Layer>]) -> Runs {
         let kept = self.since.lock().unwrap_or_else(PoisonError::into_inner);
-        let of = |layers: &mut dyn Iterator<Item = &Layer>| {
-            let (mut runs, mut pieces) = (Runs::default(), Vec::new());
-            for layer in layers {
-                pieces.clear();
-                layer.pieces(0, self.size() / SECTOR, &mut pieces);
-                for piece in &pieces {
-                    if let Piece::Found {
-                        sector, sectors, ..
-                    } = *piece
-                    {
-                        runs.add(sector, sectors);
-                    }
-                }
-            }
-            runs
-        };
+        let stands = kept.as_ref().filter(|_| !alike(&chain.frozen, onto));
         // What it has is in its own layers wherever it wrote since: as after
         // an undo that did not end, which left some of it as it was.
         let own: Vec<&Layer> = chain.top_down().map(|layer| &**layer).collect();
-        let parts = match &*kept {
+        let parts = match stands {
             Some(stands) => {
-                let mut below = of(&mut apart(&stands.on, onto));
+                let mut below = held(apart(&stands.on, onto), self.size());
                 for (from, to) in &stands.runs.0 {
                     below.remove(*from, to - from);
                 }
@@ -235,7 +255,8 @@ impl Disk {
             }
             None => {
                 let live = chain.live.as_deref();
-                vec![(own, of(&mut apart(&chain.frozen, onto).chain(live)))]
+                let all = apart(&chain.frozen, onto).chain(live);
+                vec![(own, held(all, self.size()))]
             }
         };
         let (mut now, mut then) = (Sources::default(), Sources::default());
@@ -244,6 +265,18 @@ impl Disk {
             then.add(&down(onto), runs);
         }
         now.differ(then)
+    }
+
+    /// Of `runs`, those that have to be copied for the disk to read as `onto`
+    /// does: its own frozen layers have something else there.
+    fn copies(chain: &Chain, onto: &[Arc<Layer>], runs: &Runs) -> Runs {
+        if alike(&chain.frozen, onto) {
+            return Runs::default();
+        }
+        let (mut below, mut then) = (Sources::default(), Sources::default());
+        below.add(&down(&chain.frozen), runs);
+        then.add(&down(onto), runs);
+        below.differ(then)
     }
 
     /// Reads what `onto` holds at all that `runs` names, for `each` of its
@@ -268,8 +301,10 @@ impl Disk {
         Ok(true)
     }
 
-    /// Undoes what it can by `until`, a step at a time: what is undone is
-    /// kept as each step is, so that another goes on from there.
+    /// Undoes what it can by `until`: first all that needs no copy, in one
+    /// record where that is all there is, then a step of the rest at a time.
+    /// What is undone is kept as each step is, so that another goes on from
+    /// there.
     fn undo(
         &self,
         chain: &Chain,
@@ -280,13 +315,55 @@ impl Disk {
         // was let run on, and so not after another one said it was done.
         let _one = self.undoing.lock().unwrap_or_else(PoisonError::into_inner);
         let runs = self.since(chain, &onto);
+        let all = runs.sectors() * SECTOR;
+        let nothing = Undone {
+            bytes: 0,
+            left: all,
+        };
         let left = || self.since.lock().unwrap_or_else(PoisonError::into_inner);
+        if alike(&chain.frozen, &onto) {
+            if all > 0 {
+                if Instant::now() >= until {
+                    return Ok(nothing);
+                }
+                self.append(&[Write::Below {
+                    sector: 0,
+                    sectors: self.size() / SECTOR,
+                }])?;
+            }
+            *left() = None;
+            return Ok(Undone {
+                bytes: all,
+                left: 0,
+            });
+        }
+        let copies = Self::copies(chain, &onto, &runs);
+        let mut below = Runs(runs.0.clone());
+        for (from, to) in &copies.0 {
+            below.remove(*from, to - from);
+        }
         *left() = Some(Stands {
-            runs: Runs(runs.0.clone()),
+            runs,
             on: onto.clone(),
         });
-        let mut bytes = 0;
-        self.below(&onto, &runs, until, |at, was| {
+        if Instant::now() >= until {
+            return Ok(nothing);
+        }
+        let writes = below.0.iter().map(|(from, to)| Write::Below {
+            sector: *from,
+            sectors: to - from,
+        });
+        let writes: Vec<_> = writes.collect();
+        if !writes.is_empty() {
+            self.append(&writes)?;
+            if let Some(left) = &mut *left() {
+                for (from, to) in &below.0 {
+                    left.runs.remove(*from, to - from);
+                }
+            }
+        }
+        let mut bytes = below.sectors() * SECTOR;
+        self.below(&onto, &copies, until, |at, was| {
             let len = was.len() as u64;
             match was.iter().all(|byte| *byte == 0) {
                 true => self.write_zeroes(at, len)?,
@@ -300,7 +377,7 @@ impl Disk {
         })?;
         Ok(Undone {
             bytes,
-            left: runs.sectors() * SECTOR - bytes,
+            left: all - bytes,
         })
     }
 }
@@ -320,14 +397,16 @@ impl Engine {
             .as_ref()
             .ok_or_else(|| EngineError::NoLiveLayer(volume.clone()))?;
         let onto = self.onto(&disk, &chain, onto)?;
+        let runs = disk.since(&chain, &onto);
         Ok(Since {
             live: live.name.clone(),
             top: onto.last().map(|layer| layer.name.clone()),
-            bytes: disk.since(&chain, &onto).sectors() * SECTOR,
+            bytes: runs.sectors() * SECTOR,
+            copies: Disk::copies(&chain, &onto, &runs).sectors() * SECTOR,
         })
     }
 
-    /// Reads all that an undo of `volume` would write, so that this worker's
+    /// Reads all that an undo of `volume` would copy, so that this worker's
     /// disk has it by then. Fails when it is not all read by `until`.
     pub fn read_below(
         &self,
@@ -337,7 +416,7 @@ impl Engine {
     ) -> Result<(), EngineError> {
         let (disk, chain) = self.writing(volume)?;
         let onto = self.onto(&disk, &chain, onto)?;
-        let runs = disk.since(&chain, &onto);
+        let runs = Disk::copies(&chain, &onto, &disk.since(&chain, &onto));
         let whole = disk
             .below(&onto, &runs, until, |_, _| Ok(()))
             .map_err(|error| unread(volume, &error.to_string()))?;
@@ -374,9 +453,24 @@ impl Engine {
             None => return Err(EngineError::NoLiveLayer(volume.clone())),
         }
         let onto = self.onto(&disk, &chain, onto)?;
+        self.leave_mark().map_err(|error| {
+            EngineError::Invalid(format!("volume {volume} is not undone: {MARK}: {error}"))
+        })?;
         disk.undo(&chain, onto, until).map_err(|error| {
             EngineError::Invalid(format!("volume {volume} is not undone whole: {error}"))
         })
+    }
+
+    /// Leaves [`MARK`], safe on the disk before the first such record is.
+    fn leave_mark(&self) -> std::io::Result<()> {
+        let layers = &self.shared.layers_root;
+        let root = layers.parent().unwrap_or(layers);
+        let mark = root.join(MARK);
+        if !mark.try_exists()? {
+            File::create(&mark)?.sync_all()?;
+            File::open(root)?.sync_all()?;
+        }
+        Ok(())
     }
 
     /// The layers `disk` is to be undone to: those of `volume`, a frozen
