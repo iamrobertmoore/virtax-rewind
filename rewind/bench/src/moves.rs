@@ -22,7 +22,7 @@ const SEES: &str = "cat /proc/sys/kernel/random/boot_id /run/state /root/state; 
 pub async fn moves(bed: &Bed, rounds: usize) -> Result<serde_json::Value> {
     let machine = bed.client.machine(&bed.machine);
     let mut workers = std::collections::BTreeSet::new();
-    let (mut whole, mut back_there, mut refused) = (0, 0, 0);
+    let (mut whole, mut back_there, mut refused, mut named) = (0, 0, 0, 0);
     let (mut to_earlier, mut took, mut brought) = (0, Times::new(), Times::new());
     for round in 0..rounds {
         ran(
@@ -38,7 +38,11 @@ pub async fn moves(bed: &Bed, rounds: usize) -> Result<serde_json::Value> {
         // its memory and disks went to other layers, not only to empty ones.
         let second = match round % 2 {
             0 => None,
-            _ => Some(machine.capture().name("rewind-bench").wait().await?.id),
+            _ => {
+                let then = ran(&machine, SEES).await?;
+                let point = machine.capture().name("rewind-bench").wait().await?.id;
+                Some((point, then))
+            }
         };
         if second.is_some() {
             ran(&machine, WRITES).await?;
@@ -86,11 +90,21 @@ pub async fn moves(bed: &Bed, rounds: usize) -> Result<serde_json::Value> {
             ran(&machine, SEES).await? == then,
             "round {round}: refused, and not as it was"
         );
-        // Named, the point taken where it was is brought here from the pool.
+        // Named, it goes to the points taken where it was. The second one's
+        // memory it didn't stand on when it moved, so it has to come after it.
+        if let Some((second, then)) = &second {
+            let began = Instant::now();
+            machine.rewind().to(second).await?;
+            brought.took(began.elapsed());
+            let now = ran(&machine, SEES).await?;
+            ensure!(
+                now == *then,
+                "round {round}: gone on {on} to a point of {from} it left it has\n{now}and had\n{then}"
+            );
+        }
         ran(&machine, SINCE).await?;
-        let began = Instant::now();
         machine.rewind().to(&point).await?;
-        brought.took(began.elapsed());
+        named += 1;
         let now = ran(&machine, SEES).await?;
         ensure!(
             now == then,
@@ -106,6 +120,7 @@ pub async fn moves(bed: &Bed, rounds: usize) -> Result<serde_json::Value> {
             "round {round}: not put back on {on}"
         );
         back_there += 1;
+        let second = second.map(|(point, _)| point);
         for point in [Some(point), second, Some(here)].into_iter().flatten() {
             bed.client.point(&point).remove().await?;
         }
@@ -117,10 +132,11 @@ pub async fn moves(bed: &Bed, rounds: usize) -> Result<serde_json::Value> {
         "moved_after_a_rewind_and_whole": whole,
         "of_them_put_back_to_an_earlier_point": to_earlier,
         "refused_without_a_point_named": refused,
-        "put_back_to_a_point_taken_on_the_other_worker": brought.len(),
+        "put_back_to_the_point_it_moved_from": named,
+        "gone_to_a_point_left_on_the_other_worker": brought.len(),
         "put_back_again_where_it_went": back_there,
         "move_ms": took.said(),
-        "rewind_to_a_point_taken_on_the_other_worker_ms": brought.said(),
+        "going_to_a_point_left_on_the_other_worker_ms": brought.said(),
     }))
 }
 

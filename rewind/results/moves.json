@@ -1,0 +1,28 @@
+{
+  "going_to_a_point_left_on_the_other_worker_ms": {
+    "least": 119.221,
+    "median": 148.417,
+    "most": 178.668,
+    "of": 15,
+    "p99": 178.668
+  },
+  "gone_to_a_point_left_on_the_other_worker": 15,
+  "move_ms": {
+    "least": 917.222,
+    "median": 2231.656,
+    "most": 3346.482,
+    "of": 30,
+    "p99": 3346.482
+  },
+  "moved_after_a_rewind_and_whole": 30,
+  "of_them_put_back_to_an_earlier_point": 15,
+  "put_back_again_where_it_went": 30,
+  "put_back_to_the_point_it_moved_from": 30,
+  "refused_without_a_point_named": 30,
+  "root": "disk",
+  "rounds": 30,
+  "workers": [
+    "worker-0",
+    "worker-1"
+  ]
+}

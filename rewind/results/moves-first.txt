@@ -1,0 +1,35 @@
+The first run of `rewind-bench moves --rounds 30` on 1 January 2027, which stopped in its fourth round:
+
+0: worker-0 to worker-1 in 657.274089ms
+1: worker-1 to worker-0 in 1.24419943s
+2: worker-0 to worker-1 in 2.672781789s
+Error: the machine is not put back to the point (machine mch_67090478a1e1bf93c0c6, why its storage server does not say what its disks wrote: what lies below the writes of volume dsk_02ab27e84f00c5bd5ff3 was not read: the pool failed: the target refused the command: status type 0x0 code 0x06 (do not retry), left running)
+
+The pool was a file served by Linux's NVMe target (nvmet, kernel 7.0.0-1022-gcp) with buffered_io 1.
+The same check again, with the file dropped from the page cache over and over, and two things traced: reads of the file
+that came back shorter than asked for, and commands the target answered with an error. Flag 8 is IOCB_NOWAIT, status 6006
+an internal error that is not to be tried again. Of 659 such errors 654 came right after a short read, all of them with that
+flag. For five the trace shows no read; it missed the return of some. The first 20 lines:
+
+13:15:02.062241 read pos=68987932672 want=1048576 got=20480 flags=8
+13:15:02.062273 FAIL qid=1 cid=12 status=6006
+13:15:02.072342 read pos=68992126976 want=1048576 got=110592 flags=8
+13:15:02.072359 FAIL qid=2 cid=19 status=6006
+13:15:02.077372 read pos=69019389952 want=1048576 got=262144 flags=8
+13:15:02.077389 FAIL qid=2 cid=4 status=6006
+13:15:02.080169 read pos=68995272704 want=1048576 got=241664 flags=8
+13:15:02.080185 FAIL qid=1 cid=3 status=6006
+13:15:02.085736 read pos=69004709888 want=1048576 got=110592 flags=8
+13:15:02.085752 FAIL qid=2 cid=7 status=6006
+13:15:03.469414 read pos=69591977984 want=1040384 got=241664 flags=8
+13:15:03.469429 FAIL qid=1 cid=13 status=6006
+13:15:03.512966 read pos=68987932672 want=1048576 got=28672 flags=8
+13:15:03.512984 FAIL qid=1 cid=12 status=6006
+13:15:03.926919 read pos=68987932672 want=1048576 got=28672 flags=8
+13:15:03.926937 FAIL qid=1 cid=14 status=6006
+13:15:03.936623 read pos=69007855616 want=1048576 got=131072 flags=8
+13:15:03.936639 FAIL qid=2 cid=4 status=6006
+13:15:03.939933 read pos=69001564160 want=1048576 got=110592 flags=8
+13:15:03.939949 FAIL qid=2 cid=5 status=6006
+
+With buffered_io 0 all 30 rounds were run from the first one on: moves.json.

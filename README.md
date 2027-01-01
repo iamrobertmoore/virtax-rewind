@@ -6,11 +6,11 @@
 **7.7 ms** to put a running machine back. virtax as released takes 75 ms to make a new one from the same point. On bare metal it was 9.8 ms against 125, with the build of 29 December. With a command run after each reset, that is **33 resets a second** against 2.9, or 4.7 if removing the used machine isn't counted.
 <!-- /headline -->
 
-Rewind adds one verb to [virtax](https://github.com/boxd-sh/virtax): `vx machine rewind`. It takes a running machine back to its latest point, in place. With `--to` it goes to any other point of the same tree: an earlier one, one on another branch, or one that another machine took after both began from the same point. Memory, disks, processors and devices go back to what they were. The virtual machine monitor process, the name, the address and the network stay, and you can capture, fork or hibernate the machine afterwards.
+Rewind adds one verb to [virtax](https://github.com/boxd-sh/virtax): `vx machine rewind`. It takes a running machine back to its latest point, in place. With `--to` it goes to any other point of the same tree: an earlier one, one on another branch, or one that another machine took after both began from the same point. Memory, disks, processors and devices go back to what they were. The virtual machine monitor process, the name, the address and the network stay, and you can capture, fork, hibernate or move the machine afterwards.
 
 Under it are two new calls in virtax's kernel module, `revert` and `rebase`, a rewind in its monitor and an undo in its storage server. 10,000 of 10,000 rewinds checked from inside the machine were clean. In 200 more I killed a process of virtax at a random moment, during the rewind or just after it, and none left a mix of then and now ([all the checks](#how-i-know-the-machine-is-the-one-it-was)). On every push to `main` GitHub [runs the tests](https://github.com/iamrobertmoore/virtax-rewind/actions/workflows/rewind.yml) of the crates I changed, tries the kernel module, and compares a whole machine with its point after 200 rewinds.
 
-The time follows the pages of memory the machine wrote. What it wrote to its disks adds little: a rewind takes 11 ms after 1,000 MiB, against 7.9 after nothing. Going to a point that isn't the latest is slower when the disks differ, because some of that has to be copied. When something can't be undone, such as a disk plugged in since, the machine runs on as it was and you get the reason.
+The time follows the pages of memory the machine wrote. What it wrote to its disks adds little: a rewind takes 11 ms after 1,000 MiB, against 7.9 after nothing. Going to a point that isn't the latest is slower when the disks differ, because some of that has to be copied; from about 64 MiB written on each branch, a new machine is the quicker way. When something can't be undone, such as a disk plugged in since, the machine runs on as it was and you get the reason.
 
 ```text
 $ vx point wait $(vx machine capture $agent --name ready --json | jq -r .id)
@@ -48,7 +48,7 @@ A machine can go to a point when its memory began from the same layer, and it ha
 
 ### What is new in this
 
-Going back to dirty pages only is a known idea from hypervisors built for fuzzing. What I added is doing it with virtax's own layers, disks included, on a machine that stays in its cluster, and going to another branch of its tree the same way. After a rewind I've captured, forked, hibernated and woken machines; I haven't tested a move to another worker.
+Going back to dirty pages only is a known idea from hypervisors built for fuzzing. What I added is doing it with virtax's own layers, disks included, on a machine that stays in its cluster, and going to another branch of its tree the same way. After a rewind I've captured, forked, hibernated and woken machines, and moved them to another worker.
 
 ## The fault that compares equal
 
@@ -71,6 +71,7 @@ On my own server, machines of 2 and 4 processors read none, with the fix or with
 | 3 machines sent to any of 10 points of one tree, each looked over after every switch | 291 of 291 whole, 195 of them to a point of another machine; 29 hibernated and woken after | `tree.json` |
 | The worker, the storage server, the monitor, or two of them, killed at a random moment during a rewind or just after it | 200 of 200 whole: either as it was, back at the point or started again from its disks, never a mix | `kills.json` |
 | A machine already put back: its open TCP connection answers, it is forked, it hibernates and wakes | 50, 50 and 50 times | `after.json` |
+| A machine put back and then moved to another worker; on that worker, rewinds to points from before the move and to a new one | 30 of 30 moves whole; 45 and 30 rewinds after them, all whole | `moves.json` |
 | Every byte of memory, every register and every queue compared with the point | 200 of 200 by copying, 200 of 200 by dropping pages | `state-copy.txt`, `state-drop.txt` |
 | The same comparison with one page, one register or one queue left as it was on purpose | found 20 of 20, 20 of 20 and 20 of 20 | `planted.txt` |
 | Reads through page tables of the time given up, in 1,000 rewinds of a machine with one processor | 0, and 246 without the fix described above | `translations-1.txt` |
@@ -78,6 +79,8 @@ On my own server, machines of 2 and 4 processors read none, with the fix or with
 <!-- /checks -->
 
 Each checked rewind first writes files, memory and a process into the machine, and makes sure the check sees them. After the rewind none of them may be there, 4 MiB of known contents must have the same SHA-256, the boot id must be the same, and a process that counts in its own memory must go on from its count at the point. One rewind in 256 gives pages up where the others copy them, so only a few dozen of these did. The comparison with the point below tries each way 200 times. In these and in the hour's run the machine's root is on its disk, as virtax has it by default.
+
+The moves ran on two workers, each in a virtual machine of its own on the cloud server, with one pool served to both over NVMe/TCP. Every second time the machine had gone to an earlier point with `--to` just before. On the other worker its files, its memory and its boot id were what they were at the point, and its process had gone on counting. After a move the machine has no latest point of its own, so a rewind there needs a point named with `--to`. That can also be one whose memory the machine had left behind; the worker then brings it from the pool. A first run stopped in its fourth round: the pool refused a read, so the rewind was refused and the machine ran on. That came from how I served the pool. Linux's NVMe target answers a read with an error when its file is only partly in the page cache, and without that cache (`buffered_io` 0) I started again from the first round ([`moves-first.txt`](rewind/results/moves-first.txt)). These machines run inside two layers of virtual machines, so the times in that file say little.
 
 Below that, [`worker/vmm/tests/rewind.rs`](worker/vmm/tests/rewind.rs) holds the machine still after a rewind and compares every byte of memory, every register and every device queue with the point. That machine runs under the monitor alone, with its root disk read-only and a small stand-in for the storage server, so the disks are covered by the other checks in the table. It leaves out, by name, what moves by itself (the time stamp counter, the count of how long a processor has run in MSR `0x40000010`, the clocks, one running timer count) and two fields that KVM works out by itself: the type of a segment that is marked unusable, and the processor priority in the local interrupt controller. A clock may only have run on by the time the comparison takes. To see that the check can fail, a second test leaves one thing undone on purpose, a page, a register or a place in a queue, and must find it each time. A third does the same for `--to`: two machines go between any of 10 points of the tree they grow. 2,973 of 2,973 switches left nothing different, 1,526 of them to a point of the other machine, and all 719 things left undone on purpose were found ([`switches.txt`](rewind/results/switches.txt)).
 
@@ -245,7 +248,7 @@ A command started with `vx machine exec` after the point is undone too, and `vx`
 
 ## Try it
 
-You need a server with x86-64, KVM, Linux 7.0 and its headers, Docker or Podman, and virtax v0.1.25 [installed on that one host](https://docs.virtax.dev/setup/install). The script needs `sudo` without a password, takes about half an hour to build on 8 processors, and stops the machines that run there. It replaces a kernel module, so use a server you can restart. `rewind/install --undo` puts the released files back.
+You need a server with x86-64, KVM, Linux 7.0 and its headers, Docker or Podman, and virtax v0.1.25 [installed on that one host](https://docs.virtax.dev/setup/install). The script needs `sudo` without a password, takes about half an hour to build on 8 processors, and stops the machines that run there. It replaces a kernel module, so use a server you can restart. `rewind/install --undo` puts the released files back. The script sets up one host. On a cluster every worker needs the same build, and I've only run that on two.
 
 ```bash
 git clone https://github.com/iamrobertmoore/virtax-rewind && cd virtax-rewind
@@ -286,7 +289,7 @@ rewind-bench hunt --seed 1 --reset rewind --out hunt-rewind.json
 
 ## Limits
 
-- Only points of the same tree, on the worker that has their memory, and with at most 62 layers under them. If the machine or its worker process is restarted, take a new point first.
+- Only points of the same tree, and with at most 62 layers under them. After a move to another worker, name the point with `--to` or take a new one. If the machine or its worker process is restarted, take a new point first.
 - Every point keeps what was written to the machine's disks before it, for as long as that machine lives, also after the point is removed. That's how virtax keeps disks. A machine that takes hundreds of points fills the pool, and then its writes wait for room. A long search needs a new machine now and then. Going back to the same point doesn't add to it: after 256 MiB written and undone 200 times what the pool had free was within 64 MiB of what it was after the first 20 ([`pool.txt`](rewind/results/pool.txt)).
 - Going to a point that isn't the machine's latest copies at most 1 GiB of disk. More is refused. Going back to the latest point copies nothing, so it has no such limit.
 - If the storage server restarts, it no longer knows that a disk was put on another point. The next `--to` copies those sectors again and counts them towards the 1 GiB. A new point clears that.

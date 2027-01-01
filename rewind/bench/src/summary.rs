@@ -385,6 +385,16 @@ fn checks(results: &Results) -> Result<String> {
         number(&after, "/forks_of_a_machine_put_back")?,
         number(&after, "/hibernated_and_woken_after_a_rewind")?,
     )?;
+    let moves = results.read("moves")?;
+    writeln!(
+        said,
+        "| A machine put back and then moved to another worker; on that worker, rewinds to points from before the move and to a new one | {} of {} moves whole; {} and {} rewinds after them, all whole | `moves.json` |",
+        number(&moves, "/moved_after_a_rewind_and_whole")?,
+        number(&moves, "/rounds")?,
+        number(&moves, "/put_back_to_the_point_it_moved_from")?
+            + number(&moves, "/gone_to_a_point_left_on_the_other_worker")?,
+        number(&moves, "/put_back_again_where_it_went")?,
+    )?;
     writeln!(
         said,
         "| Every byte of memory, every register and every queue compared with the point | {} by copying, {} by dropping pages | `state-copy.txt`, `state-drop.txt` |",
