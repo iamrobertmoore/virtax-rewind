@@ -1,0 +1,45 @@
+30 rewinds on 1 January 2027, each after 600 MiB written to the machine's disk, on the cloud server and with the programs of environment.json.
+"call" is the whole of `vx machine rewind` from a shell on the server, "rewind" the part the worker times itself, step by step in microseconds.
+
+ n  began (UTC)   call ms  rewind ms  its steps, us
+ 1  12:38:11.319       16        6.0  read=565 moment=2 pause=925 disks=424 rewind=2079 resume=1845
+ 2  12:38:18.217       16        5.9  read=651 moment=2 pause=948 disks=489 rewind=1909 resume=1799
+ 3  12:38:25.096       16        6.2  read=627 moment=2 pause=996 disks=483 rewind=2120 resume=1919
+ 4  12:38:31.774       19        6.7  read=774 moment=3 pause=1193 disks=479 rewind=2030 resume=2117
+ 5  12:38:38.908       17        5.9  read=567 moment=1 pause=875 disks=458 rewind=1917 resume=1969
+ 6  12:38:45.533       16        5.8  read=616 moment=2 pause=899 disks=475 rewind=1870 resume=1883
+ 7  12:38:52.504       17        6.0  read=593 moment=2 pause=907 disks=526 rewind=1972 resume=1856
+ 8  12:39:00.191       18        6.3  read=616 moment=1 pause=1070 disks=492 rewind=2067 resume=1918
+ 9  12:39:06.623       18        6.2  read=642 moment=2 pause=942 disks=518 rewind=2082 resume=1907
+10  12:39:14.103       18        6.7  read=741 moment=2 pause=927 disks=432 rewind=2162 resume=2292
+11  12:39:21.015       17        6.5  read=754 moment=2 pause=953 disks=442 rewind=2196 resume=1991
+12  12:39:27.675       16        5.7  read=617 moment=2 pause=869 disks=438 rewind=1941 resume=1781
+13  12:39:34.098       17        6.2  read=699 moment=2 pause=1066 disks=499 rewind=1993 resume=1864
+14  12:39:41.858       16        5.8  read=605 moment=2 pause=941 disks=477 rewind=1834 resume=1805
+15  12:39:48.626      266        5.9  read=568 moment=1 pause=937 disks=449 rewind=2064 resume=1806
+16  12:39:55.650      260        6.2  read=644 moment=2 pause=912 disks=499 rewind=2098 resume=1925
+17  12:40:02.621       17        6.1  read=603 moment=2 pause=1087 disks=525 rewind=1890 resume=1884
+18  12:40:09.586       17        6.3  read=640 moment=2 pause=982 disks=510 rewind=2009 resume=2022
+19  12:40:16.666       17        6.5  read=621 moment=2 pause=930 disks=544 rewind=2071 resume=2215
+20  12:40:23.688       16        5.9  read=697 moment=2 pause=1011 disks=487 rewind=1799 resume=1805
+21  12:40:30.613       17        6.2  read=679 moment=2 pause=1002 disks=502 rewind=1995 resume=1886
+22  12:40:37.645       16        5.7  read=562 moment=3 pause=904 disks=484 rewind=1936 resume=1709
+23  12:40:44.629       17        6.3  read=655 moment=2 pause=891 disks=499 rewind=2181 resume=1907
+24  12:40:51.690       17        5.9  read=561 moment=2 pause=858 disks=632 rewind=1816 resume=1943
+25  12:40:58.848       85       73.3  read=601 moment=2 pause=929 disks=466 rewind=1952 resume=69277
+26  12:41:05.785       17        6.0  read=609 moment=2 pause=899 disks=537 rewind=1939 resume=1904
+27  12:41:12.506       19        6.8  read=711 moment=2 pause=1142 disks=623 rewind=2057 resume=2166
+28  12:41:19.808       16        5.9  read=579 moment=2 pause=854 disks=565 rewind=1890 resume=1919
+29  12:41:26.517       16        5.9  read=632 moment=3 pause=910 disks=477 rewind=1933 resume=1847
+30  12:41:33.888       17        5.9  read=596 moment=1 pause=909 disks=518 rewind=1797 resume=2021
+
+Beside them, threads of virtax's programs that slept in the kernel for more than 25 ms were traced (sched_switch, with the kernel stack). In the two slowest calls, from their beginning until the worker began the rewind:
+
+15  12:39:48.621 to .750  a thread of virtax-control and one of virtax-worker: write(2) held back by the disk's queue (wbt_wait, rq_qos_wait)
+    12:39:48.751 to .878  the same two: fsync(2) (jbd2_log_wait_commit)
+    12:39:48.881          the worker begins the rewind
+16  12:39:55.645 to .770  a thread of virtax-control and one of virtax-worker: write(2) held back by the disk's queue (wbt_wait, rq_qos_wait)
+    12:39:55.771 to .897  the worker's: fsync(2) (jbd2_log_wait_commit)
+    12:39:55.899          the worker begins the rewind
+
+What those two programs sync while a disk is written to, traced in a run of its own: the cluster's log (log/1.jnl, state.rows/5.jnl).

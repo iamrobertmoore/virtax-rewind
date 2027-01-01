@@ -1595,9 +1595,18 @@ impl vmm_server::Vmm for Orders {
             let state = crate::saved::decode(&request.state)
                 .map_err(|error| not_rewound(format!("the state cannot be read: {error}")))?;
             // What the machine sees of its assets is a file, not its memory:
-            // one put there since would stay.
-            let seen = match held.shown(&shared.assets).map_err(unshown)? {
-                Some(shown) => shown.seen(&shared.assets).map_err(unseen)?.0.to_string(),
+            // one put there since would stay. One that cannot be read now is
+            // no reason to end a machine nothing of which was changed.
+            let unread = |error: anyhow::Error| not_rewound(format!("{error:#}"));
+            let seen = match held
+                .shown(&shared.assets)
+                .map_err(|error| unread(error.into()))?
+            {
+                Some(shown) => shown
+                    .seen(&shared.assets)
+                    .map_err(|error| unread(error.into()))?
+                    .0
+                    .to_string(),
                 None => String::new(),
             };
             if seen != state.assets {

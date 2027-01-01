@@ -17,6 +17,7 @@
 //! `branches` times a machine that goes from one point to another beside it.
 //! `after` has a machine that was put back use a connection open at its
 //! point, be forked, hibernate and wake.
+//! `moves` has one move to another worker after each rewind, and back.
 //! `kills` ends the worker, the storage server or the vmm while a rewind goes
 //! on, and looks at what runs after.
 //! `refusals` brings about each reason a machine is not put back.
@@ -35,6 +36,7 @@ mod curve;
 mod disk;
 mod hunt;
 mod kills;
+mod moves;
 mod rates;
 mod redis;
 mod refusals;
@@ -166,6 +168,14 @@ enum Bench {
         #[arg(long)]
         out: Option<std::path::PathBuf>,
     },
+    /// A machine moved to another worker after each rewind, looked over there
+    /// and put back again: for a cluster of two workers.
+    Moves {
+        #[arg(long, default_value_t = 20)]
+        rounds: usize,
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
     /// Rewinds cut short by killing what makes them, at random moments.
     Kills {
         #[arg(long, default_value_t = 30)]
@@ -244,7 +254,7 @@ async fn main() -> Result<()> {
         Bench::Crash { .. } | Bench::Search { .. } => {
             Bed::make(hunt::IMAGE, hunt::RUNS, "true").await?
         }
-        Bench::Disk { .. } | Bench::Tree { .. } | Bench::Branches { .. } => {
+        Bench::Disk { .. } | Bench::Tree { .. } | Bench::Branches { .. } | Bench::Moves { .. } => {
             let up = "until [ -s /run/count ]; do sleep 0.01; done";
             let size = bed::size()?;
             Bed::with(bed::IMAGE, bed::COUNTS, up, bed::Root::OnDisk, size).await?
@@ -262,6 +272,7 @@ async fn main() -> Result<()> {
         | Bench::Soak { .. }
         | Bench::Summary { .. } => return Ok(()),
         Bench::Disk { rounds, out } => (disk::disk(&bed, rounds).await, out),
+        Bench::Moves { rounds, out } => (moves::moves(&bed, rounds).await, out),
         Bench::Branches {
             rounds,
             most_mib,

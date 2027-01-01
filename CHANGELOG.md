@@ -9,7 +9,8 @@ What is changed here against virtax v0.1.25. virtax's own changes are in its rel
 - The storage server keeps the last segment the pool has of a layer's log. Without it, a layer that was undone, left idle and opened on another worker could lose what was written to it next.
 - A machine that goes from point to point with `--to` gives up the pages it keeps every 256th rewind, as one that goes back to one point does. It used to begin counting again at each switch, and kept them.
 - `rewind/try-module` runs the tests of `rebase` too, and `rewind/try-state` sends two machines through a tree of points, so both are tried on every push to `main`.
-- The README says more closely what was measured.
+- A rewind that fails before anything was touched, because what the machine sees of its assets can't be read, leaves the machine running. The worker used to stop it.
+- The README says more closely what was measured, and what the rare slow rewinds wait for.
 
 ## v0.1.0
 

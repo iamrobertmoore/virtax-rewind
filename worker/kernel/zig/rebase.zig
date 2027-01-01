@@ -242,7 +242,8 @@ fn under(chain: *Chain, argument: *abi.Rebase) c_int {
 /// to stand on, and a new layer of its own, empty, in place of the one it
 /// had: it then reads as a region just made over those layers, and is the
 /// same region, mapped where it was. It costs by the pages of the layers that
-/// differ, not by the memory's size. To copy, it keeps the own layer under
+/// differ, and a little by the memory's size: one bit a page is gone through
+/// to mark what may be mapped. To copy, it keeps the own layer under
 /// the new name, with pages that read as those layers do; `frozen_since` when
 /// a freeze came before it was through them.
 ///

@@ -278,7 +278,7 @@ fn unlike(
     }
     let same = |(held, region): (&HeldRegion, &Region)| {
         (held.at, held.size) == (region.at, region.size)
-            && held.under.first().is_some()
+            && !held.under.is_empty()
             && held.under.first() == region.layers.first()
     };
     if regions.len() != taken.memory.len() || !regions.iter().zip(&taken.memory).all(same) {

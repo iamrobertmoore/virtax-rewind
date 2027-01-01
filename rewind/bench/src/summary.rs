@@ -109,7 +109,7 @@ fn headline(results: &Results, metal: &Results) -> Result<String> {
     let start = |rates: &serde_json::Value| number(rates, "/start_from_a_point/reset_ms/median");
     Ok(format!(
         "**{} ms** to put a running machine back. virtax as released takes {} ms to make a new one from the same point. \
-         On bare metal it's {} ms against {}. With a command run after each reset, that is **{} resets a second** \
+         On bare metal it was {} ms against {}, with the build of 29 December. With a command run after each reset, that is **{} resets a second** \
          against {}, or {} if removing the used machine isn't counted.\n",
         short(rewind(&one)?),
         short(start(&stock)?),
@@ -373,7 +373,7 @@ fn checks(results: &Results) -> Result<String> {
     );
     writeln!(
         said,
-        "| The worker, the storage server, the monitor, or two of them, killed at a random moment of a rewind | {} of {} whole: either as it was, back at the point or started again from its disks, never a mix | `kills.json` |",
+        "| The worker, the storage server, the monitor, or two of them, killed at a random moment during a rewind or just after it | {} of {} whole: either as it was, back at the point or started again from its disks, never a mix | `kills.json` |",
         number(&kills, "/whole")?,
         number(&kills, "/rounds")?,
     )?;

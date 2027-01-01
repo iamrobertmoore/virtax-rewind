@@ -599,6 +599,39 @@ async fn a_stop_or_start_in_the_instant_a_machine_ends_itself_waits_until_its_di
     );
 }
 
+/// Nothing of the machine is changed yet when its assets cannot be read: the
+/// worker is told so, and lets it run on. Told anything else, it stops it.
+#[tokio::test]
+async fn a_rewind_whose_assets_cannot_be_read_says_that_nothing_was_changed() {
+    let two = two();
+    let cache = tempfile::tempdir().expect("a directory");
+    let orders = orders_in(cache.path());
+    orders
+        .take(Request::new(taking(&two.first, None, None)))
+        .await
+        .expect("taken");
+    let named = seen_now(&orders).await;
+    {
+        let mut holding = lock(&orders.shared.holding);
+        let Holding::Busy(held) = &mut *holding else {
+            panic!("the machine is taken");
+        };
+        held.phase = Phase::Paused;
+        held.assets = None;
+    }
+    fs::remove_dir_all(&two.first).expect("the assets are gone");
+    let status = orders
+        .rewind(Request::new(proto::RewindRequest {
+            state: state(&named).bytes,
+            ..Default::default()
+        }))
+        .await
+        .expect_err("its assets cannot be read");
+    let said =
+        virtax_program::failure_detail::<proto::NotRewound>(&status, "virtax.vmm.NotRewound");
+    assert!(said.is_some(), "{status:?}");
+}
+
 /// What `end` takes of a machine and drops, here one whose drop panics, as a
 /// device's or a Lease's may.
 struct PanicsOnDrop;
